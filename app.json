@@ -1,0 +1,65 @@
+{
+  "expo": {
+    "name": "Quizzz",
+    "slug": "quiznote-ios",
+    "version": "2.0.0",
+    "orientation": "default",
+    "scheme": "quiznote",
+    "userInterfaceStyle": "automatic",
+    "newArchEnabled": true,
+    "icon": "./assets/icon.png",
+    "splash": {
+      "image": "./assets/icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#5420EB"
+    },
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.quiznote.studyapp",
+      "buildNumber": "1",
+      "requireFullScreen": false,
+      "infoPlist": {
+        "NSCameraUsageDescription": "Quizzz cần quyền truy cập Camera để quét mã QR chia sẻ bộ đề và chụp ảnh slide/đề giấy để nhận diện chữ OCR.",
+        "NSPhotoLibraryUsageDescription": "Quizzz cần quyền truy cập Thư viện ảnh để chọn ảnh minh họa câu hỏi và ảnh đề thi cho tính năng OCR.",
+        "UIRequiresFullScreen": false,
+        "UISupportedInterfaceOrientations": [
+          "UIInterfaceOrientationPortrait",
+          "UIInterfaceOrientationLandscapeLeft",
+          "UIInterfaceOrientationLandscapeRight"
+        ],
+        "UISupportedInterfaceOrientations~ipad": [
+          "UIInterfaceOrientationPortrait",
+          "UIInterfaceOrientationPortraitUpsideDown",
+          "UIInterfaceOrientationLandscapeLeft",
+          "UIInterfaceOrientationLandscapeRight"
+        ]
+      }
+    },
+    "web": {
+      "bundler": "metro",
+      "name": "Quizzz",
+      "shortName": "Quizzz",
+      "display": "standalone",
+      "backgroundColor": "#000000",
+      "themeColor": "#000000"
+    },
+    "plugins": [
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Quizzz cần quyền Camera để quét mã QR chia sẻ bộ đề và chụp ảnh OCR."
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Quizzz cần quyền Thư viện ảnh để chọn ảnh câu hỏi và quét OCR.",
+          "cameraPermission": "Quizzz cần quyền Camera để chụp ảnh đề thi và quét OCR."
+        }
+      ],
+      "expo-document-picker",
+      "expo-status-bar",
+      "expo-sharing"
+    ]
+  }
+}

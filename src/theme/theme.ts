@@ -1,0 +1,329 @@
+import { useWindowDimensions, Platform, ViewStyle, TextStyle } from 'react-native';
+
+export interface AppColors {
+  isDark: boolean;
+  bg: string;
+  sidebarBg: string;
+  card: string;
+  cardAlt: string;
+  elevated: string;
+  text: string;
+  textSecondary: string;
+  textMuted: string;
+  border: string;
+  inkBorder: string;
+  separator: string;
+  primary: string;
+  primaryDark: string;
+  primarySoft: string;
+  success: string;
+  successSoft: string;
+  danger: string;
+  dangerSoft: string;
+  warning: string;
+  warningSoft: string;
+  info: string;
+  infoSoft: string;
+  tabBar: string;
+  overlay: string;
+}
+
+export interface ThemePreset {
+  id: string;
+  name: string;
+  isDark: boolean;
+  accent: string;
+  previewBars: [string, string, string, string];
+  colors: AppColors;
+}
+
+export function hexToRgba(hex: string, alpha: number): string {
+  const clean = hex.replace('#', '');
+  if (clean.length !== 6) return `rgba(99, 102, 241, ${alpha})`;
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
+function makeThemeColors(cfg: {
+  isDark: boolean;
+  bg: string;
+  sidebarBg: string;
+  card: string;
+  cardAlt: string;
+  primary: string;
+  text?: string;
+  textSecondary?: string;
+  textMuted?: string;
+}): AppColors {
+  const isDark = cfg.isDark;
+  return {
+    isDark,
+    bg: cfg.bg,
+    sidebarBg: cfg.sidebarBg,
+    card: cfg.card,
+    cardAlt: cfg.cardAlt,
+    elevated: cfg.cardAlt,
+    text: cfg.text ?? (isDark ? '#F5F7FA' : '#1C1C1E'),
+    textSecondary: cfg.textSecondary ?? (isDark ? '#A8B0C2' : '#5E6472'),
+    textMuted: cfg.textMuted ?? (isDark ? '#788096' : '#8E8E93'),
+    border: 'transparent',
+    inkBorder: 'transparent',
+    separator: isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(60, 60, 67, 0.09)',
+    primary: cfg.primary,
+    primaryDark: cfg.primary,
+    primarySoft: hexToRgba(cfg.primary, isDark ? 0.2 : 0.12),
+    success: isDark ? '#30D158' : '#34C759',
+    successSoft: isDark ? 'rgba(48, 209, 88, 0.18)' : 'rgba(52, 199, 89, 0.13)',
+    danger: isDark ? '#FF453A' : '#FF3B30',
+    dangerSoft: isDark ? 'rgba(255, 69, 58, 0.18)' : 'rgba(255, 59, 48, 0.12)',
+    warning: isDark ? '#FF9F0A' : '#FF9500',
+    warningSoft: isDark ? 'rgba(255, 159, 10, 0.18)' : 'rgba(255, 149, 0, 0.13)',
+    info: isDark ? '#0A84FF' : '#007AFF',
+    infoSoft: isDark ? 'rgba(10, 132, 255, 0.18)' : 'rgba(0, 122, 255, 0.12)',
+    tabBar: isDark ? hexToRgba(cfg.sidebarBg, 0.96) : hexToRgba(cfg.sidebarBg, 0.96),
+    overlay: isDark ? 'rgba(0, 0, 0, 0.65)' : 'rgba(15, 18, 28, 0.36)',
+  };
+}
+
+/**
+ * 2 Signature Unified Themes: OLED Obsidian (Dark) & Lavender Light (Light)
+ */
+export const THEME_PRESETS: ThemePreset[] = [
+  {
+    id: 'oled-obsidian',
+    name: 'OLED Obsidian',
+    isDark: true,
+    accent: '#6366F1',
+    previewBars: ['#818CF8', '#38BDF8', '#34D399', '#F472B6'],
+    colors: makeThemeColors({
+      isDark: true,
+      bg: '#000000',
+      sidebarBg: '#0E0E11',
+      card: '#16161A',
+      cardAlt: '#222228',
+      primary: '#6366F1',
+      text: '#F5F5F7',
+      textSecondary: '#A1A1AA',
+      textMuted: '#71717A',
+    }),
+  },
+  {
+    id: 'lavender-daylight',
+    name: 'Lavender Light',
+    isDark: false,
+    accent: '#7C3AED',
+    previewBars: ['#7C3AED', '#0EA5E9', '#10B981', '#EC4899'],
+    colors: makeThemeColors({
+      isDark: false,
+      bg: '#F4F1FA',
+      sidebarBg: '#ECE7F7',
+      card: '#FFFFFF',
+      cardAlt: '#EAE5F6',
+      primary: '#7C3AED',
+      text: '#1E1B2E',
+      textSecondary: '#5B5572',
+      textMuted: '#8B84A3',
+    }),
+  },
+];
+
+export const ACCENT_SWATCHES = [
+  '#6366F1', // Indigo
+  '#7C3AED', // Lavender Violet
+  '#38BDF8', // Sky Blue
+  '#34D399', // Emerald
+  '#F472B6', // Rose Pink
+  '#F59E0B', // Amber Gold
+  '#FB7185', // Coral Red
+  '#0A84FF', // Apple Blue
+];
+
+export function resolveThemeColors(
+  themeId?: string,
+  accentOverride?: string | null
+): AppColors {
+  const preset =
+    themeId === 'lavender-daylight' ? THEME_PRESETS[1] : THEME_PRESETS[0];
+  const base = preset.colors;
+  if (!accentOverride) return base;
+  return {
+    ...base,
+    primary: accentOverride,
+    primaryDark: accentOverride,
+    primarySoft: hexToRgba(accentOverride, base.isDark ? 0.2 : 0.12),
+  };
+}
+
+export const DARK_COLORS: AppColors = THEME_PRESETS[0].colors;
+export const LIGHT_COLORS: AppColors = THEME_PRESETS[1].colors;
+
+/**
+ * Apple HIG SF Pro Typography Scale (400 / 500 / 600 / 700)
+ */
+const IOS_FONT = Platform.select({
+  ios: 'System',
+  web: '-apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Segoe UI", Roboto, sans-serif',
+  default: undefined,
+});
+
+export const TYPO: Record<
+  'largeTitle' | 'title2' | 'title3' | 'headline' | 'body' | 'subhead' | 'caption' | 'metric' | 'eyebrow',
+  TextStyle
+> = {
+  largeTitle: {
+    fontFamily: IOS_FONT,
+    fontSize: 32,
+    fontWeight: '700',
+    letterSpacing: -0.7,
+    lineHeight: 38,
+  },
+  title2: {
+    fontFamily: IOS_FONT,
+    fontSize: 20,
+    fontWeight: '600',
+    letterSpacing: -0.4,
+    lineHeight: 25,
+  },
+  title3: {
+    fontFamily: IOS_FONT,
+    fontSize: 17,
+    fontWeight: '600',
+    letterSpacing: -0.25,
+    lineHeight: 22,
+  },
+  headline: {
+    fontFamily: IOS_FONT,
+    fontSize: 15,
+    fontWeight: '600',
+    letterSpacing: -0.2,
+    lineHeight: 20,
+  },
+  body: {
+    fontFamily: IOS_FONT,
+    fontSize: 15,
+    fontWeight: '400',
+    letterSpacing: -0.15,
+    lineHeight: 21,
+  },
+  subhead: {
+    fontFamily: IOS_FONT,
+    fontSize: 13,
+    fontWeight: '500',
+    letterSpacing: -0.08,
+    lineHeight: 18,
+  },
+  caption: {
+    fontFamily: IOS_FONT,
+    fontSize: 12,
+    fontWeight: '400',
+    letterSpacing: 0,
+    lineHeight: 16,
+  },
+  eyebrow: {
+    fontFamily: IOS_FONT,
+    fontSize: 11,
+    fontWeight: '600',
+    letterSpacing: 0.5,
+    textTransform: 'uppercase',
+  },
+  metric: {
+    fontFamily: IOS_FONT,
+    fontSize: 24,
+    fontWeight: '600',
+    letterSpacing: -0.5,
+    fontVariant: ['tabular-nums'],
+  },
+};
+
+export function softShadow(isDark: boolean, level: 'sm' | 'md' | 'lg' = 'md'): ViewStyle {
+  if (isDark) {
+    return Platform.select<ViewStyle>({
+      ios: {
+        shadowColor: '#000000',
+        shadowOffset: { width: 0, height: level === 'lg' ? 12 : level === 'md' ? 6 : 2 },
+        shadowOpacity: level === 'lg' ? 0.4 : level === 'md' ? 0.25 : 0.15,
+        shadowRadius: level === 'lg' ? 24 : level === 'md' ? 14 : 8,
+      },
+      default: { elevation: level === 'lg' ? 6 : level === 'md' ? 2 : 0 },
+    })!;
+  }
+  return Platform.select<ViewStyle>({
+    ios: {
+      shadowColor: '#121826',
+      shadowOffset: { width: 0, height: level === 'lg' ? 12 : level === 'md' ? 6 : 2 },
+      shadowOpacity: level === 'lg' ? 0.08 : level === 'md' ? 0.045 : 0.03,
+      shadowRadius: level === 'lg' ? 26 : level === 'md' ? 16 : 8,
+    },
+    default: { elevation: level === 'lg' ? 4 : level === 'md' ? 2 : 1 },
+  })!;
+}
+
+export const SUBJECT_COLORS = [
+  '#5E5CE6',
+  '#0A84FF',
+  '#30D158',
+  '#FF9F0A',
+  '#FF375F',
+  '#BF5AF2',
+  '#64D2FF',
+  '#FF453A',
+];
+
+export interface SubjectIconOption {
+  key: string;
+  ionicon: string;
+  label: string;
+}
+
+export const SUBJECT_ICONS: SubjectIconOption[] = [
+  { key: 'BookOpen', ionicon: 'book-outline', label: 'Sách' },
+  { key: 'Calculator', ionicon: 'calculator-outline', label: 'Toán' },
+  { key: 'FlaskConical', ionicon: 'flask-outline', label: 'Khoa học' },
+  { key: 'Globe', ionicon: 'globe-outline', label: 'Ngoại ngữ' },
+  { key: 'Brain', ionicon: 'bulb-outline', label: 'Tư duy' },
+  { key: 'FileText', ionicon: 'document-text-outline', label: 'Tài liệu' },
+  { key: 'GraduationCap', ionicon: 'school-outline', label: 'Học thuật' },
+  { key: 'Briefcase', ionicon: 'briefcase-outline', label: 'Kinh tế' },
+  { key: 'HeartPulse', ionicon: 'medkit-outline', label: 'Y dược' },
+  { key: 'Scale', ionicon: 'library-outline', label: 'Luật / Sử' },
+];
+
+export function resolveSubjectIonicon(iconKey?: string): string {
+  const found = SUBJECT_ICONS.find(i => i.key === iconKey);
+  return found ? found.ionicon : 'book-outline';
+}
+
+export const QUICK_TAGS = ['#bẫy', '#học-thuộc', '#khó', '#công-thức', '#hay-nhầm'];
+
+export const AVATAR_PRESETS = [
+  { id: 'student1', bg: 'rgba(94, 92, 230, 0.22)', emoji: '🧑‍🎓', label: 'Sinh viên' },
+  { id: 'student2', bg: 'rgba(255, 55, 95, 0.22)', emoji: '👩‍🎓', label: 'Học sinh' },
+  { id: 'owl', bg: 'rgba(255, 159, 10, 0.22)', emoji: '🦉', label: 'Cú học đêm' },
+  { id: 'rocket', bg: 'rgba(48, 209, 88, 0.22)', emoji: '🚀', label: 'Bứt tốc' },
+  { id: 'star', bg: 'rgba(10, 132, 255, 0.22)', emoji: '✨', label: 'Thủ khoa' },
+];
+
+export function useResponsive() {
+  const { width, height } = useWindowDimensions();
+  const isWeb = Platform.OS === 'web';
+  const isTablet = width >= 768;
+  const isLargeTablet = width >= 1024;
+  const isWideDesktop = width >= 1440;
+  const isLandscape = width > height;
+  const gridColumns = isWideDesktop ? 4 : isLargeTablet ? 3 : isTablet ? 2 : 1;
+  const sidebarWidth = isLargeTablet ? 248 : 216;
+
+  return {
+    width,
+    height,
+    isWeb,
+    isTablet,
+    isLargeTablet,
+    isWideDesktop,
+    isLandscape,
+    gridColumns,
+    sidebarWidth,
+  };
+}
