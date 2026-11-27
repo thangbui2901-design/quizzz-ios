@@ -16,10 +16,22 @@ jobs:
       - name: Checkout source code
         uses: actions/checkout@v4
 
-      - name: Setup Node.js 20
+      - name: Select newest installed Xcode
+        run: |
+          echo "Available Xcodes:"
+          ls -d /Applications/Xcode*.app
+          LATEST_XCODE=$(ls -d /Applications/Xcode_*.app 2>/dev/null | sort -V | tail -n 1)
+          if [ -z "$LATEST_XCODE" ]; then
+            LATEST_XCODE="/Applications/Xcode.app"
+          fi
+          echo "Selecting: $LATEST_XCODE"
+          sudo xcode-select -s "$LATEST_XCODE/Contents/Developer"
+          xcodebuild -version
+
+      - name: Setup Node.js 22 (required by React Native 0.88)
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: '22'
           cache: 'npm'
 
       - name: Install JavaScript dependencies
@@ -33,18 +45,51 @@ jobs:
           EXPO_NO_TELEMETRY: '1'
         run: npx expo prebuild --platform ios --clean --no-install
 
+      - name: Configure Node path and unsigned Pods build settings
+        run: |
+          # Ensure Xcode build phases find Node 22 cleanly
+          echo "export NODE_BINARY=$(command -v node)" > ios/.xcode.env.local
+          cat ios/.xcode.env.local
+
+          # Disable code signing on all CocoaPods targets & resource bundles
+          ruby -e '
+            podfile = File.read("ios/Podfile")
+            patch = <<~RUBY
+              installer.pods_project.targets.each do |t|
+                t.build_configurations.each do |c|
+                  c.build_settings["CODE_SIGNING_ALLOWED"] = "NO"
+                  c.build_settings["CODE_SIGNING_REQUIRED"] = "NO"
+                  c.build_settings["CODE_SIGN_IDENTITY"] = ""
+                  c.build_settings["EXPANDED_CODE_SIGN_IDENTITY"] = ""
+                end
+              end
+            RUBY
+            if podfile.include?("post_install do |installer|")
+              podfile.sub!("post_install do |installer|", "post_install do |installer|\n#{patch}")
+            else
+              podfile << "\npost_install do |installer|\n#{patch}\nend\n"
+            end
+            File.write("ios/Podfile", podfile)
+          '
+
       - name: Install CocoaPods dependencies
         run: |
           cd ios
           pod install --repo-update
 
       - name: Build unsigned Release .app with Xcode
+        env:
+          CI: 'true'
+          RCT_NO_LAUNCH_PACKAGER: '1'
+          EXPO_NO_TELEMETRY: '1'
         run: |
-          set -eo pipefail
+          set -o pipefail
           cd ios
           WORKSPACE=$(ls -d *.xcworkspace | head -n 1)
           SCHEME=$(basename "$WORKSPACE" .xcworkspace)
           echo "Building workspace: $WORKSPACE | scheme: $SCHEME"
+
+          set +e
           xcodebuild \
             -workspace "$WORKSPACE" \
             -scheme "$SCHEME" \
@@ -55,11 +100,20 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
+            EXPANDED_CODE_SIGN_IDENTITY="" \
             DEVELOPMENT_TEAM="" \
-            AD_HOC_CODE_SIGNING_ALLOWED=NO \
-            build
+            build 2>&1 | tee "$RUNNER_TEMP/xcodebuild.log"
+          BUILD_STATUS=${PIPESTATUS[0]}
+          set -e
 
-      - name: Package Quizzz.ipa
+          if [ "$BUILD_STATUS" -ne 0 ]; then
+            echo "================ XCODEBUILD ERRORS ================"
+            grep -E "(^error:| error:|fatal error:|BUILD FAILED|Command .* failed|Signing for )" "$RUNNER_TEMP/xcodebuild.log" | tail -n 60 || true
+            echo "==================================================="
+            exit "$BUILD_STATUS"
+          fi
+
+      - name: Package Quizzz-iOS.ipa
         run: |
           set -eo pipefail
           APP_PATH=$(find "$RUNNER_TEMP/DerivedData/Build/Products/Release-iphoneos" -maxdepth 1 -name "*.app" | head -n 1)
