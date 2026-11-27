@@ -37,6 +37,25 @@ jobs:
       - name: Install JavaScript dependencies
         run: npm install --legacy-peer-deps
 
+      - name: Patch upstream ExpoModulesJSI Swift 6.2 Sendable bug
+        run: |
+          ruby -e '
+            file = "node_modules/expo-modules-jsi/apple/Sources/ExpoModulesJSI/Runtime/Values/JavaScriptObject.swift"
+            if File.exist?(file)
+              src = File.read(file)
+              patched = src.sub(
+                "    nonisolated(unsafe) let slot = buffer.baseAddress!",
+                "    let slot = buffer.baseAddress!\n    let sendableSlot = UncheckedSendable(slot)"
+              ).sub(
+                "        try encode(JavaScriptValue.Slot(slot), runtime)",
+                "        try encode(JavaScriptValue.Slot(sendableSlot.value), runtime)"
+              )
+              abort("Patch target not found in JavaScriptObject.swift") if patched == src
+              File.write(file, patched)
+              puts "Successfully patched JavaScriptObject.swift with UncheckedSendable"
+            end
+          '
+
       - name: Verify TypeScript
         run: npx tsc --noEmit
 
