@@ -13,9 +13,9 @@ import {
 import QRCode from 'react-native-qrcode-svg';
 import { BlurView } from 'expo-blur';
 import * as Clipboard from 'expo-clipboard';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { Subject, Quiz } from '../types';
-import { AppColors, TYPO, hexToRgba, softShadow } from '../theme/theme';
+import { AppColors, MODAL_SUPPORTED_ORIENTATIONS, TYPO, hexToRgba, softShadow } from '../theme/theme';
 import { buildQuizShareUri, DecodedSharedQuiz } from '../utils/shareCodec';
 import { HoverPillButton } from './LuxuryPrimitives';
 import { haptics } from '../utils/haptics';
@@ -103,7 +103,13 @@ export function ShareQuizQRModal({
       : undefined;
 
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
+    <Modal
+      visible={visible}
+      transparent
+      animationType="fade"
+      supportedOrientations={MODAL_SUPPORTED_ORIENTATIONS}
+      onRequestClose={onClose}
+    >
       <View
         style={[
           styles.overlay,
@@ -302,7 +308,13 @@ export function ReceiveSharedQuizModal({
       : undefined;
 
   return (
-    <Modal visible={Boolean(sharedData)} transparent animationType="fade" onRequestClose={onDismiss}>
+    <Modal
+      visible={Boolean(sharedData)}
+      transparent
+      animationType="fade"
+      supportedOrientations={MODAL_SUPPORTED_ORIENTATIONS}
+      onRequestClose={onDismiss}
+    >
       <View
         style={[
           styles.overlay,

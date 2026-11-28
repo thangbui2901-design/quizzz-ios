@@ -1,6 +1,6 @@
 import React from 'react';
 import { View, Text, Platform, StyleSheet, ViewStyle } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { AppColors, useResponsive } from '../theme/theme';
 import { BrandLogo } from './BrandLogo';
 import { HoverPillButton } from './LuxuryPrimitives';
@@ -18,18 +18,19 @@ interface AppTopBarProps {
 }
 
 /**
- * Shared 3-Zone Top App Bar used across Tổng quan, Flashcard, Ôn câu sai, and Lịch sử
- * so every screen feels 100% cohesive with OLED Obsidian & Lavender Light.
+ * Clean, uncluttered Top App Bar:
+ * - Zero duplicate Search button (Spotlight lives cleanly in the Floating Dock + ⌘K)
+ * - Mobile stays ultra-airy: Brand left — QR + Primary CTA right
+ * - Tablet/Desktop adds subtle quick Theme toggle next to QR
  */
-export function AppTopBar({
+export const AppTopBar = React.memo(function AppTopBar({
   colors,
-  onOpenSpotlight,
   onToggleThemeRipple,
   onOpenScanQR,
   rightAction,
 }: AppTopBarProps) {
   const { isTablet } = useResponsive();
-  const subtlePillBg = colors.cardAlt;
+  const rimColor = colors.isDark ? 'rgba(255,255,255,0.08)' : 'rgba(15,23,42,0.07)';
 
   return (
     <View style={styles.topBar}>
@@ -39,82 +40,52 @@ export function AppTopBar({
         <Text style={[styles.brandWordmark, { color: colors.text }]}>Quizzz</Text>
       </View>
 
-      {/* Center Zone: Centered macOS Spotlight Command Pill (iPad / Web) */}
-      {isTablet && (
-        <View style={styles.centerZone}>
+      {/* Right Zone: Minimal Utility Capsule + Contextual Primary CTA */}
+      <View style={styles.rightZone}>
+        {isTablet ? (
+          <View
+            style={[
+              styles.utilityCapsule,
+              { backgroundColor: colors.card, borderWidth: 1, borderColor: rimColor },
+            ]}
+          >
+            <HoverPillButton
+              colors={colors}
+              variant="ghost"
+              onPress={origin => onToggleThemeRipple(origin)}
+              contentStyle={styles.capsuleIconBtn}
+            >
+              <Ionicons
+                name={colors.isDark ? 'sunny-outline' : 'moon-outline'}
+                size={16}
+                color={colors.isDark ? '#FBBF24' : colors.primary}
+              />
+            </HoverPillButton>
+
+            <View style={[styles.capsuleDivider, { backgroundColor: colors.separator }]} />
+
+            <HoverPillButton
+              colors={colors}
+              variant="ghost"
+              onPress={() => onOpenScanQR()}
+              contentStyle={styles.capsuleIconBtn}
+            >
+              <Ionicons name="qr-code-outline" size={16} color={colors.textSecondary} />
+            </HoverPillButton>
+          </View>
+        ) : (
           <HoverPillButton
             colors={colors}
             variant="glass"
-            onPress={() => onOpenSpotlight()}
-            style={{ width: '100%', maxWidth: 380 }}
-            contentStyle={styles.centerSpotlightBar}
-          >
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 9, flex: 1 }}>
-              <Ionicons name="search-outline" size={16} color={colors.textMuted} />
-              <Text style={[styles.searchPlaceholder, { color: colors.textMuted }]} numberOfLines={1}>
-                Tìm môn học, bộ đề, câu hỏi...
-              </Text>
-            </View>
-            <View style={[styles.keycap, { backgroundColor: subtlePillBg }]}>
-              <Text style={[styles.keycapText, { color: colors.textSecondary }]}>⌘K</Text>
-            </View>
-          </HoverPillButton>
-        </View>
-      )}
-
-      {/* Right Zone: Unified Satin Utility Capsule + Optional Primary Pill */}
-      <View style={styles.rightZone}>
-        <View
-          style={[
-            styles.utilityCapsule,
-            { backgroundColor: colors.card },
-            Platform.OS === 'web'
-              ? ({
-                  boxShadow: colors.isDark
-                    ? '0 2px 8px -2px rgba(0,0,0,0.32)'
-                    : '0 2px 8px -2px rgba(15,23,42,0.06)',
-                } as unknown as ViewStyle)
-              : undefined,
-          ]}
-        >
-          {!isTablet && (
-            <>
-              <HoverPillButton
-                colors={colors}
-                variant="ghost"
-                onPress={() => onOpenSpotlight()}
-                contentStyle={styles.capsuleIconBtn}
-              >
-                <Ionicons name="search-outline" size={17} color={colors.textSecondary} />
-              </HoverPillButton>
-              <View style={[styles.capsuleDivider, { backgroundColor: colors.separator }]} />
-            </>
-          )}
-
-          <HoverPillButton
-            colors={colors}
-            variant="ghost"
-            onPress={origin => onToggleThemeRipple(origin)}
-            contentStyle={styles.capsuleIconBtn}
-          >
-            <Ionicons
-              name={colors.isDark ? 'sunny-outline' : 'moon-outline'}
-              size={17}
-              color={colors.isDark ? '#FBBF24' : colors.primary}
-            />
-          </HoverPillButton>
-
-          <View style={[styles.capsuleDivider, { backgroundColor: colors.separator }]} />
-
-          <HoverPillButton
-            colors={colors}
-            variant="ghost"
             onPress={() => onOpenScanQR()}
-            contentStyle={styles.capsuleIconBtn}
+            contentStyle={[
+              styles.mobileQrBtn,
+              { borderWidth: 1, borderColor: rimColor } as ViewStyle,
+            ]}
           >
             <Ionicons name="qr-code-outline" size={17} color={colors.textSecondary} />
           </HoverPillButton>
-        </View>
+        )}
 
         {rightAction && (
           <HoverPillButton
@@ -130,7 +101,7 @@ export function AppTopBar({
       </View>
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   topBar: {
@@ -143,33 +114,12 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    minWidth: 110,
   },
   brandWordmark: {
     fontSize: 18,
     fontWeight: '700',
     letterSpacing: -0.4,
   },
-  centerZone: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 12,
-  },
-  centerSpotlightBar: {
-    width: '100%',
-    height: 38,
-    paddingHorizontal: 14,
-    justifyContent: 'space-between',
-    borderRadius: 999,
-  },
-  searchPlaceholder: { fontSize: 13, fontWeight: '400' },
-  keycap: {
-    paddingHorizontal: 7,
-    paddingVertical: 2.5,
-    borderRadius: 999,
-  },
-  keycapText: { fontSize: 10.5, fontWeight: '600' },
   rightZone: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -180,22 +130,27 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     borderRadius: 999,
     paddingHorizontal: 4,
-    height: 38,
+    height: 36,
   },
   capsuleIconBtn: {
-    width: 32,
-    height: 30,
+    width: 30,
+    height: 28,
     borderRadius: 999,
   },
   capsuleDivider: {
     width: 1,
-    height: 15,
+    height: 14,
     marginHorizontal: 2,
+  },
+  mobileQrBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
   },
   primaryCta: {
     gap: 5,
-    paddingHorizontal: 16,
-    height: 38,
+    paddingHorizontal: 15,
+    height: 36,
     borderRadius: 999,
   },
   primaryCtaText: {

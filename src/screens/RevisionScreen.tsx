@@ -1,11 +1,27 @@
 import React, { useState, useMemo } from 'react';
-import { View, Text, ScrollView, StyleSheet } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
-import { Quiz, Question, Subject } from '../types';
-import { AppColors, TYPO, resolveSubjectIonicon, useResponsive } from '../theme/theme';
-import { FadeInSlide } from '../components/AnimatedPrimitives';
-import { SpotlightCard, HoverPillButton } from '../components/LuxuryPrimitives';
+import {
+  View,
+  Text,
+  ScrollView,
+  Pressable,
+  Platform,
+  StyleSheet,
+  ViewStyle,
+} from 'react-native';
+import { LinearGradient } from 'expo-linear-gradient';
+import Ionicons from '@expo/vector-icons/Ionicons';
+import { Quiz, Question, Subject, QuestionGroup } from '../types';
+import {
+  AppColors,
+  TYPO,
+  hexToRgba,
+  softShadow,
+  useResponsive,
+} from '../theme/theme';
+import { HoverPillButton } from '../components/LuxuryPrimitives';
 import { AppTopBar } from '../components/AppTopBar';
+import { generateId } from '../utils/parser';
+import { haptics } from '../utils/haptics';
 
 interface RevisionScreenProps {
   quizzes: Quiz[];
@@ -13,10 +29,19 @@ interface RevisionScreenProps {
   colors: AppColors;
   onStartRevisionQuiz: (quiz: Quiz, qs: Question[]) => void;
   onOpenSpotlight: () => void;
-  onToggleThemeRipple: (origin?: { x: number; y: number }) => void;
+  onToggleThemeRipple: (origin?: { x?: number; y?: number }) => void;
   onOpenScanQR: () => void;
 }
 
+type TriageFilter = 'ALL' | 'WRONG' | 'BOOKMARKED' | string;
+
+/**
+ * Tab 3 — Apple Reminders / Linear Urgent Triage Queue
+ * Completely distinct from Home Bookshelf & History Analytics:
+ * - Single urgent editorial triage banner at top with 1-tap "Ôn tập trung tất cả"
+ * - Smart triage filter pills (Tất cả / Hay sai / Đánh dấu / #tags)
+ * - Subject-grouped inbox rows with 3px severity stripe + preview of #1 missed question
+ */
 export function RevisionScreen({
   quizzes,
   subjects,
@@ -26,13 +51,13 @@ export function RevisionScreen({
   onToggleThemeRipple,
   onOpenScanQR,
 }: RevisionScreenProps) {
-  const { isTablet, isLargeTablet } = useResponsive();
-  const [selectedTag, setSelectedTag] = useState<string>('ALL');
+  const { isTablet } = useResponsive();
+  const [activeFilter, setActiveFilter] = useState<TriageFilter>('ALL');
 
   const availableTags = useMemo(() => {
     const set = new Set<string>();
     quizzes.forEach(q => q.questions.forEach(item => item.tags?.forEach(t => set.add(t))));
-    return ['ALL', ...Array.from(set)];
+    return Array.from(set);
   }, [quizzes]);
 
   const revisionGroups = useMemo(() => {
@@ -40,8 +65,14 @@ export function RevisionScreen({
       .map(q => {
         const savedQs = q.questions
           .filter(item => {
-            if (selectedTag !== 'ALL') {
-              return item.tags?.includes(selectedTag);
+            if (activeFilter === 'WRONG') {
+              return Boolean(item.wrongStreak && item.wrongStreak > 0);
+            }
+            if (activeFilter === 'BOOKMARKED') {
+              return Boolean(item.bookmarked || item.savedForRevision);
+            }
+            if (activeFilter !== 'ALL') {
+              return item.tags?.includes(activeFilter);
             }
             return (
               item.bookmarked ||
@@ -54,8 +85,13 @@ export function RevisionScreen({
 
         return { quiz: q, savedQs };
       })
-      .filter(g => g.savedQs.length > 0);
-  }, [quizzes, selectedTag]);
+      .filter(g => g.savedQs.length > 0)
+      .sort((a, b) => {
+        const aMax = a.savedQs[0]?.wrongStreak || 0;
+        const bMax = b.savedQs[0]?.wrongStreak || 0;
+        return bMax - aMax || b.savedQs.length - a.savedQs.length;
+      });
+  }, [quizzes, activeFilter]);
 
   const summary = useMemo(() => {
     const totalDue = revisionGroups.reduce((s, g) => s + g.savedQs.length, 0);
@@ -70,7 +106,69 @@ export function RevisionScreen({
     return { totalDue, totalHighRisk, totalBookmarked };
   }, [revisionGroups]);
 
-  const cardWidth = isLargeTablet ? '48.8%' : isTablet ? '48.8%' : '100%';
+  // Group revision quizzes by Subject for clean Apple Reminders sections
+  const subjectSections = useMemo(() => {
+    const map = new Map<
+      string,
+      { subject?: Subject; items: { quiz: Quiz; savedQs: Question[] }[]; totalQs: number }
+    >();
+
+    revisionGroups.forEach(group => {
+      const subId = group.quiz.subjectId || 'other';
+      if (!map.has(subId)) {
+        map.set(subId, {
+          subject: subjects.find(s => s.id === subId),
+          items: [],
+          totalQs: 0,
+        });
+      }
+      const entry = map.get(subId)!;
+      entry.items.push(group);
+      entry.totalQs += group.savedQs.length;
+    });
+
+    return Array.from(map.values()).sort((a, b) => b.totalQs - a.totalQs);
+  }, [revisionGroups, subjects]);
+
+  const launchCombinedRevision = (
+    groupsToRun: { quiz: Quiz; savedQs: Question[] }[],
+    titleLabel: string,
+    subjectId: string
+  ) => {
+    const combinedQs: Question[] = [];
+    const groups: QuestionGroup[] = [];
+    groupsToRun.forEach(({ quiz, savedQs }) => {
+      groups.push({ id: quiz.id, name: quiz.title, type: 'SINGLE ANSWER' });
+      savedQs.forEach(q => {
+        combinedQs.push({ ...q, groupId: quiz.id, sourceQuizId: quiz.id });
+      });
+    });
+    if (combinedQs.length === 0) return;
+    combinedQs.sort((a, b) => (b.wrongStreak || 0) - (a.wrongStreak || 0));
+
+    const virtualQuiz: Quiz = {
+      id: generateId(),
+      subjectId,
+      title: `${titleLabel} (${combinedQs.length} câu)`,
+      description: 'Tập trung ôn các câu từng làm sai và đã đánh dấu.',
+      timeLimitMinutes: Math.max(10, Math.ceil(combinedQs.length * 0.8)),
+      defaultMode: 'practice',
+      shuffleQuestions: false,
+      shuffleOptions: true,
+      groups,
+      questions: combinedQs,
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    };
+    haptics.playSelect();
+    onStartRevisionQuiz(virtualQuiz, combinedQs);
+  };
+
+  const topRimHighlight = colors.isDark
+    ? 'rgba(255, 255, 255, 0.11)'
+    : 'rgba(255, 255, 255, 0.85)';
+  const hasDue = summary.totalDue > 0;
+  const heroTint = hasDue ? colors.danger : colors.success;
 
   return (
     <ScrollView
@@ -79,223 +177,359 @@ export function RevisionScreen({
         styles.container,
         {
           paddingHorizontal: isTablet ? 36 : 18,
-          maxWidth: 1180,
+          maxWidth: 1040,
           alignSelf: 'center',
           width: '100%',
         },
       ]}
       showsVerticalScrollIndicator={false}
     >
-      {/* Unified 3-Zone App Top Bar */}
+      {/* Top Bar */}
       <View style={styles.headerBlock}>
         <AppTopBar
           colors={colors}
           onOpenSpotlight={onOpenSpotlight}
           onToggleThemeRipple={onToggleThemeRipple}
           onOpenScanQR={onOpenScanQR}
-          rightAction={
-            revisionGroups.length > 0
-              ? {
-                  label: `Ôn nhanh`,
-                  icon: 'play',
-                  onPress: () =>
-                    onStartRevisionQuiz(revisionGroups[0].quiz, revisionGroups[0].savedQs),
-                }
-              : undefined
-          }
         />
 
-        <View style={styles.greetingRow}>
-          <Text style={[styles.greetingTitle, { color: colors.text }]}>Ôn câu sai</Text>
-          <Text style={[styles.greetingMeta, { color: colors.textMuted }]}>
-            Tổng hợp câu từng làm sai, đánh dấu sao hoặc gắn thẻ cần ôn lại
-          </Text>
+        {/* Single Full-Width Editorial Urgent Triage Banner (Zero 3-box repetition!) */}
+        <View
+          style={[
+            styles.triageBanner,
+            {
+              backgroundColor: colors.card,
+              borderColor: hexToRgba(heroTint, colors.isDark ? 0.28 : 0.22),
+              borderTopColor: topRimHighlight,
+            },
+            softShadow(colors.isDark, 'md'),
+          ]}
+        >
+          <LinearGradient
+            colors={[
+              hexToRgba(heroTint, colors.isDark ? 0.20 : 0.12),
+              'transparent',
+            ]}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 0.85, y: 1 }}
+            style={styles.absFill}
+          />
+
+          <View
+            style={[
+              styles.triageBannerRow,
+              !isTablet && { flexDirection: 'column', alignItems: 'flex-start' },
+            ]}
+          >
+            <View style={{ flex: 1, gap: 8 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
+                <Ionicons
+                  name={hasDue ? 'flame' : 'checkmark-done-circle'}
+                  size={15}
+                  color={heroTint}
+                />
+                <Text style={[styles.triageEyebrow, { color: heroTint }]}>
+                  {hasDue ? 'HÀNG ĐỢI CẦN CỦNG CỐ' : 'SẠCH BÓNG CÂU SAI'}
+                </Text>
+              </View>
+
+              <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 8, flexWrap: 'wrap' }}>
+                <Text style={[styles.triageBigNumber, { color: colors.text }]}>
+                  {summary.totalDue}
+                </Text>
+                <Text style={{ fontSize: 16, fontWeight: '500', color: colors.textSecondary }}>
+                  {hasDue ? 'câu đang chờ ôn lại' : 'câu tồn đọng — bạn làm rất tốt!'}
+                </Text>
+              </View>
+
+              {hasDue && (
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                  <View style={[styles.inlineStatChip, { backgroundColor: colors.dangerSoft }]}>
+                    <Ionicons name="flame" size={12} color={colors.danger} />
+                    <Text style={{ fontSize: 11.5, fontWeight: '600', color: colors.danger }}>
+                      {summary.totalHighRisk} hay sai
+                    </Text>
+                  </View>
+                  <View style={[styles.inlineStatChip, { backgroundColor: colors.warningSoft }]}>
+                    <Ionicons name="bookmark" size={11} color={colors.warning} />
+                    <Text style={{ fontSize: 11.5, fontWeight: '600', color: colors.warning }}>
+                      {summary.totalBookmarked} đánh dấu
+                    </Text>
+                  </View>
+                </View>
+              )}
+            </View>
+
+            {hasDue && (
+              <HoverPillButton
+                colors={colors}
+                variant="primary"
+                onPress={() =>
+                  launchCombinedRevision(
+                    revisionGroups,
+                    'Ôn tập trung câu sai',
+                    revisionGroups[0].quiz.subjectId
+                  )
+                }
+                contentStyle={[
+                  styles.triageCtaBtn,
+                  { backgroundColor: colors.danger },
+                ]}
+              >
+                <Ionicons name="play" size={14} color="#FFFFFF" />
+                <Text style={{ fontSize: 13.5, fontWeight: '700', color: '#FFFFFF' }}>
+                  Ôn tất cả ({summary.totalDue})
+                </Text>
+              </HoverPillButton>
+            )}
+          </View>
         </View>
       </View>
 
-      {/* Bento Summary Strip */}
-      <FadeInSlide delay={20}>
-        <View style={styles.metricsRow}>
-          <SpotlightCard
-            colors={colors}
-            accentColor={colors.primary}
-            ambientCorner
-            style={{ flex: 1 }}
-            contentStyle={styles.metricCard}
-          >
-            <View style={[styles.statMedallion, { backgroundColor: colors.primarySoft }]}>
-              <Ionicons name="layers-outline" size={17} color={colors.primary} />
-            </View>
-            <View style={{ gap: 2 }}>
-              <Text style={[styles.metricVal, { color: colors.text }]}>{summary.totalDue}</Text>
-              <Text style={[styles.metricLabel, { color: colors.textMuted }]}>Tổng câu cần ôn</Text>
-            </View>
-          </SpotlightCard>
-
-          <SpotlightCard
-            colors={colors}
-            accentColor={colors.danger}
-            ambientCorner
-            style={{ flex: 1 }}
-            contentStyle={styles.metricCard}
-          >
-            <View style={[styles.statMedallion, { backgroundColor: colors.dangerSoft }]}>
-              <Ionicons name="flame" size={17} color={colors.danger} />
-            </View>
-            <View style={{ gap: 2 }}>
-              <Text style={[styles.metricVal, { color: colors.danger }]}>
-                {summary.totalHighRisk}
-              </Text>
-              <Text style={[styles.metricLabel, { color: colors.textMuted }]}>Hay làm sai</Text>
-            </View>
-          </SpotlightCard>
-
-          <SpotlightCard
-            colors={colors}
-            accentColor={colors.warning}
-            ambientCorner
-            style={{ flex: 1 }}
-            contentStyle={styles.metricCard}
-          >
-            <View style={[styles.statMedallion, { backgroundColor: colors.warningSoft }]}>
-              <Ionicons name="bookmark" size={16} color={colors.warning} />
-            </View>
-            <View style={{ gap: 2 }}>
-              <Text style={[styles.metricVal, { color: colors.text }]}>
-                {summary.totalBookmarked}
-              </Text>
-              <Text style={[styles.metricLabel, { color: colors.textMuted }]}>Đã đánh dấu</Text>
-            </View>
-          </SpotlightCard>
-        </View>
-      </FadeInSlide>
-
-      {/* Tag Filter Pills */}
-      {availableTags.length > 1 && (
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
-          {availableTags.map(tag => {
-            const active = selectedTag === tag;
-            return (
-              <HoverPillButton
-                key={tag}
-                colors={colors}
-                variant={active ? 'primary' : 'glass'}
-                onPress={() => setSelectedTag(tag)}
-                contentStyle={styles.chip}
-              >
-                <Text
-                  style={{
-                    fontSize: 12.5,
-                    fontWeight: '600',
-                    color: active ? '#FFFFFF' : colors.textSecondary,
-                  }}
-                >
-                  {tag === 'ALL' ? 'Tất cả cần ôn' : `#${tag}`}
-                </Text>
-              </HoverPillButton>
-            );
-          })}
-        </ScrollView>
-      )}
-
-      {/* Revision Groups List */}
-      {revisionGroups.length === 0 ? (
-        <FadeInSlide delay={40}>
-          <SpotlightCard
-            colors={colors}
-            accentColor={colors.success}
-            ambientCorner
-            contentStyle={styles.emptyCard}
-          >
-            <View style={[styles.emptyIconBox, { backgroundColor: colors.successSoft }]}>
-              <Ionicons name="checkmark-done-circle-outline" size={28} color={colors.success} />
-            </View>
-            <Text style={[TYPO.title3, { color: colors.text }]}>
-              Không có câu hỏi tồn đọng
-            </Text>
-            <Text
-              style={[
-                TYPO.subhead,
-                { color: colors.textMuted, textAlign: 'center', maxWidth: 360 },
-              ]}
+      {/* Clean Triage Filter Pills */}
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={{ gap: 8 }}
+      >
+        {[
+          { id: 'ALL', label: 'Tất cả' },
+          { id: 'WRONG', label: 'Hay làm sai' },
+          { id: 'BOOKMARKED', label: 'Đã đánh dấu' },
+          ...availableTags.map(t => ({ id: t, label: `#${t}` })),
+        ].map(f => {
+          const active = activeFilter === f.id;
+          return (
+            <HoverPillButton
+              key={f.id}
+              colors={colors}
+              variant={active ? 'primary' : 'glass'}
+              onPress={() => setActiveFilter(f.id)}
+              contentStyle={styles.filterChip}
             >
-              Các câu làm sai hoặc được bạn đánh dấu trong lúc luyện đề sẽ tự động tổng hợp tại đây để bạn củng cố nhanh.
-            </Text>
-          </SpotlightCard>
-        </FadeInSlide>
-      ) : (
-        <View style={[styles.grid, isTablet && { flexDirection: 'row', flexWrap: 'wrap' }]}>
-          {revisionGroups.map(({ quiz, savedQs }, idx) => {
-            const sub = subjects.find(s => s.id === quiz.subjectId);
-            const highRiskCount = savedQs.filter(q => (q.wrongStreak || 0) > 0).length;
-            const accent = sub?.color || colors.primary;
-
-            return (
-              <FadeInSlide
-                key={quiz.id}
-                delay={Math.min(180, idx * 35)}
-                style={{ width: cardWidth }}
+              <Text
+                style={{
+                  fontSize: 12.5,
+                  fontWeight: '600',
+                  color: active ? '#FFFFFF' : colors.textSecondary,
+                }}
               >
-                <SpotlightCard
-                  colors={colors}
-                  accentColor={accent}
-                  ambientCorner
-                  onPress={() => onStartRevisionQuiz(quiz, savedQs)}
-                  contentStyle={styles.revCard}
-                >
-                  <View style={styles.spaceBetween}>
-                    <View style={[styles.iconBox, { backgroundColor: `${accent}1C` }]}>
-                      <Ionicons
-                        name={resolveSubjectIonicon(sub?.icon || 'BookOpen') as keyof typeof Ionicons.glyphMap}
-                        size={20}
-                        color={accent}
-                      />
-                    </View>
+                {f.label}
+              </Text>
+            </HoverPillButton>
+          );
+        })}
+      </ScrollView>
 
-                    {highRiskCount > 0 ? (
-                      <View style={[styles.riskBadge, { backgroundColor: colors.dangerSoft }]}>
-                        <Ionicons name="flame" size={12} color={colors.danger} />
-                        <Text style={{ fontSize: 11, fontWeight: '600', color: colors.danger }}>
-                          {highRiskCount} hay sai
-                        </Text>
-                      </View>
-                    ) : (
-                      <View style={[styles.riskBadge, { backgroundColor: colors.primarySoft }]}>
-                        <Ionicons name="bookmark" size={11} color={colors.primary} />
-                        <Text style={{ fontSize: 11, fontWeight: '600', color: colors.primary }}>
-                          Đã lưu
-                        </Text>
-                      </View>
-                    )}
-                  </View>
-
-                  <View style={{ gap: 4 }}>
-                    <Text style={[styles.cardTitle, { color: colors.text }]} numberOfLines={2}>
-                      {quiz.title}
-                    </Text>
-                    <Text style={{ fontSize: 12.5, color: colors.textMuted }}>
-                      {sub?.name || 'Môn học'} · {savedQs.length} câu cần ôn lại
-                    </Text>
-                  </View>
-
-                  <View style={styles.spaceBetween}>
-                    <Text style={{ fontSize: 12, color: colors.textMuted }}>
-                      Ưu tiên câu sai nhiều nhất
-                    </Text>
-                    <HoverPillButton
-                      colors={colors}
-                      variant="primary"
-                      onPress={() => onStartRevisionQuiz(quiz, savedQs)}
-                      contentStyle={styles.launchBtn}
+      {/* Subject-Grouped Editorial Queue (Apple Reminders / Linear Inbox Style) */}
+      {subjectSections.length === 0 ? (
+        <View
+          style={[
+            styles.emptyZenBox,
+            {
+              backgroundColor: colors.card,
+              borderColor: colors.border,
+            },
+          ]}
+        >
+          <View style={[styles.emptyIconBox, { backgroundColor: colors.successSoft }]}>
+            <Ionicons name="sparkles-outline" size={26} color={colors.success} />
+          </View>
+          <Text style={[TYPO.title3, { color: colors.text }]}>Không có câu hỏi nào khớp bộ lọc</Text>
+          <Text
+            style={[
+              TYPO.subhead,
+              { color: colors.textMuted, textAlign: 'center', maxWidth: 360 },
+            ]}
+          >
+            Khi bạn làm sai hoặc đánh dấu sao trong lúc luyện đề, câu hỏi sẽ tự gom vào đây theo từng môn để ôn lại cực nhanh.
+          </Text>
+        </View>
+      ) : (
+        <View style={{ gap: 20 }}>
+          {subjectSections.map(({ subject, items, totalQs }) => {
+            const subAccent = subject?.color || colors.primary;
+            return (
+              <View key={subject?.id || 'other'} style={{ gap: 10 }}>
+                {/* Clean Subject Section Header */}
+                <View style={styles.sectionHeaderRow}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}>
+                    <View style={[styles.sectionDot, { backgroundColor: subAccent }]} />
+                    <Text
+                      style={{ fontSize: 16, fontWeight: '700', color: colors.text }}
+                      numberOfLines={1}
                     >
-                      <Ionicons name="play" size={13} color="#FFFFFF" />
-                      <Text style={{ color: '#FFFFFF', fontSize: 12.5, fontWeight: '600' }}>
-                        Luyện {savedQs.length} câu
-                      </Text>
-                    </HoverPillButton>
+                      {subject?.name || 'Môn học khác'}
+                    </Text>
+                    <Text style={{ fontSize: 12.5, fontWeight: '600', color: colors.textMuted }}>
+                      ({totalQs} câu)
+                    </Text>
                   </View>
-                </SpotlightCard>
-              </FadeInSlide>
+
+                  {items.length > 1 && (
+                    <Pressable
+                      hitSlop={8}
+                      onPress={() =>
+                        launchCombinedRevision(
+                          items,
+                          `Ôn câu sai — ${subject?.name || 'Môn học'}`,
+                          subject?.id || items[0].quiz.subjectId
+                        )
+                      }
+                      style={({ pressed }) => [
+                        {
+                          flexDirection: 'row',
+                          alignItems: 'center',
+                          gap: 4,
+                          opacity: pressed ? 0.6 : 1,
+                        },
+                        Platform.OS === 'web'
+                          ? ({ cursor: 'pointer' } as unknown as ViewStyle)
+                          : undefined,
+                      ]}
+                    >
+                      <Text style={{ fontSize: 12.5, fontWeight: '600', color: subAccent }}>
+                        Ôn cả môn
+                      </Text>
+                      <Ionicons name="chevron-forward" size={14} color={subAccent} />
+                    </Pressable>
+                  )}
+                </View>
+
+                {/* Grouped Inbox Queue Surface with Severity Left Accent Stripes */}
+                <View
+                  style={[
+                    styles.queueSurface,
+                    {
+                      backgroundColor: colors.card,
+                      borderColor: colors.border,
+                      borderTopColor: topRimHighlight,
+                    },
+                    softShadow(colors.isDark, 'sm'),
+                  ]}
+                >
+                  {items.map(({ quiz, savedQs }, idx) => {
+                    const highRiskCount = savedQs.filter(q => (q.wrongStreak || 0) > 0).length;
+                    const topMissed = savedQs[0];
+                    const severityColor = highRiskCount > 0 ? colors.danger : colors.warning;
+
+                    return (
+                      <React.Fragment key={quiz.id}>
+                        {idx > 0 && (
+                          <View
+                            style={[
+                              styles.queueDivider,
+                              { backgroundColor: colors.separator },
+                            ]}
+                          />
+                        )}
+                        <Pressable
+                          onPress={() => {
+                            haptics.playSelect();
+                            onStartRevisionQuiz(quiz, savedQs);
+                          }}
+                          style={state => {
+                            const hovered = Boolean((state as { hovered?: boolean }).hovered);
+                            return [
+                              styles.queueRow,
+                              hovered && {
+                                backgroundColor: colors.isDark
+                                  ? 'rgba(255,255,255,0.035)'
+                                  : 'rgba(15,23,42,0.025)',
+                              },
+                              state.pressed && { opacity: 0.72 },
+                              Platform.OS === 'web'
+                                ? ({
+                                    cursor: 'pointer',
+                                    transition: 'background-color 140ms ease',
+                                  } as unknown as ViewStyle)
+                                : undefined,
+                            ];
+                          }}
+                        >
+                          {/* 3px Severity Stripe */}
+                          <View
+                            style={[
+                              styles.severityBar,
+                              { backgroundColor: severityColor },
+                            ]}
+                          />
+
+                          <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
+                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                              <Text
+                                style={{
+                                  fontSize: 14.5,
+                                  fontWeight: '600',
+                                  color: colors.text,
+                                  flex: 1,
+                                }}
+                                numberOfLines={1}
+                              >
+                                {quiz.title}
+                              </Text>
+                            </View>
+
+                            {topMissed?.content ? (
+                              <Text
+                                style={{ fontSize: 12, color: colors.textMuted }}
+                                numberOfLines={1}
+                              >
+                                Câu nổi bật: {topMissed.content.replace(/\s+/g, ' ').trim()}
+                              </Text>
+                            ) : null}
+
+                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                              {highRiskCount > 0 && (
+                                <Text
+                                  style={{
+                                    fontSize: 11.5,
+                                    fontWeight: '600',
+                                    color: colors.danger,
+                                  }}
+                                >
+                                  {highRiskCount} câu hay sai
+                                </Text>
+                              )}
+                              {savedQs.length - highRiskCount > 0 && (
+                                <Text style={{ fontSize: 11.5, color: colors.textMuted }}>
+                                  {highRiskCount > 0 ? '· ' : ''}
+                                  {savedQs.length - highRiskCount} đánh dấu
+                                </Text>
+                              )}
+                            </View>
+                          </View>
+
+                          {/* Calm Right Action Pill */}
+                          <View
+                            style={[
+                              styles.queuePlayPill,
+                              {
+                                backgroundColor: hexToRgba(
+                                  severityColor,
+                                  colors.isDark ? 0.18 : 0.12
+                                ),
+                              },
+                            ]}
+                          >
+                            <Ionicons name="play" size={11} color={severityColor} />
+                            <Text
+                              style={{
+                                fontSize: 12,
+                                fontWeight: '700',
+                                color: severityColor,
+                                fontVariant: ['tabular-nums'],
+                              }}
+                            >
+                              {savedQs.length} câu
+                            </Text>
+                          </View>
+                        </Pressable>
+                      </React.Fragment>
+                    );
+                  })}
+                </View>
+              </View>
             );
           })}
         </View>
@@ -305,34 +539,60 @@ export function RevisionScreen({
 }
 
 const styles = StyleSheet.create({
-  container: { paddingVertical: 18, gap: 22, paddingBottom: 108 },
-  headerBlock: { gap: 18 },
-  greetingRow: { gap: 4, paddingTop: 2 },
-  greetingTitle: { fontSize: 26, fontWeight: '600', letterSpacing: -0.6 },
-  greetingMeta: { fontSize: 13, fontWeight: '400' },
-  metricsRow: { flexDirection: 'row', gap: 14 },
-  metricCard: {
-    padding: 18,
-    gap: 12,
-    minHeight: 112,
-    justifyContent: 'space-between',
+  container: { paddingVertical: 18, gap: 18, paddingBottom: 142 },
+  absFill: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
   },
-  statMedallion: {
-    width: 34,
-    height: 34,
-    borderRadius: 11,
+  headerBlock: { gap: 16 },
+  triageBanner: {
+    borderRadius: 24,
+    borderWidth: 1,
+    padding: 22,
+    overflow: 'hidden',
+  },
+  triageBannerRow: {
+    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
+    justifyContent: 'space-between',
+    gap: 16,
   },
-  metricVal: {
-    fontSize: 24,
+  triageEyebrow: {
+    fontSize: 11,
     fontWeight: '700',
-    letterSpacing: -0.5,
-    fontVariant: ['tabular-nums'],
+    letterSpacing: 0.7,
   },
-  metricLabel: { fontSize: 12, fontWeight: '500' },
-  chip: { paddingHorizontal: 14, height: 34 },
-  emptyCard: { padding: 40, alignItems: 'center', gap: 10 },
+  triageBigNumber: {
+    fontSize: 40,
+    fontWeight: '700',
+    letterSpacing: -1.2,
+    fontVariant: ['tabular-nums'],
+    lineHeight: 44,
+  },
+  inlineStatChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 999,
+  },
+  triageCtaBtn: {
+    height: 42,
+    paddingHorizontal: 18,
+    gap: 7,
+  },
+  filterChip: { paddingHorizontal: 14, height: 34 },
+  emptyZenBox: {
+    borderRadius: 24,
+    borderWidth: 1,
+    padding: 40,
+    alignItems: 'center',
+    gap: 10,
+  },
   emptyIconBox: {
     width: 54,
     height: 54,
@@ -340,38 +600,45 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  grid: { gap: 14 },
-  revCard: {
-    padding: 20,
-    gap: 16,
-    justifyContent: 'space-between',
-    minHeight: 170,
-  },
-  spaceBetween: {
+  sectionHeaderRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 10,
+    paddingHorizontal: 4,
   },
-  iconBox: {
-    width: 40,
-    height: 40,
-    borderRadius: 13,
-    alignItems: 'center',
-    justifyContent: 'center',
+  sectionDot: {
+    width: 9,
+    height: 9,
+    borderRadius: 4.5,
   },
-  cardTitle: { fontSize: 16, fontWeight: '600', letterSpacing: -0.25 },
-  riskBadge: {
+  queueSurface: {
+    borderRadius: 20,
+    borderWidth: 1,
+    overflow: 'hidden',
+  },
+  queueDivider: {
+    height: StyleSheet.hairlineWidth,
+    marginLeft: 20,
+  },
+  queueRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
+    gap: 13,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+  },
+  severityBar: {
+    width: 3.5,
+    alignSelf: 'stretch',
+    minHeight: 38,
     borderRadius: 999,
   },
-  launchBtn: {
+  queuePlayPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
     gap: 5,
-    paddingHorizontal: 14,
-    height: 34,
+    paddingHorizontal: 12,
+    height: 32,
+    borderRadius: 999,
   },
 });

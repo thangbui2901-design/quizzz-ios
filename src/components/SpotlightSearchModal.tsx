@@ -15,17 +15,18 @@ import {
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { BlurView } from 'expo-blur';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { Subject, Quiz, Question, MainTab } from '../types';
 import {
   AppColors,
+  MODAL_SUPPORTED_ORIENTATIONS,
   TYPO,
   hexToRgba,
   resolveSubjectIonicon,
   softShadow,
   useResponsive,
 } from '../theme/theme';
-import { BouncePressable } from './AnimatedPrimitives';
+import { BouncePressable, SlidingSegmentedControl } from './AnimatedPrimitives';
 import { getDaysUntilExam } from '../utils/parser';
 import { haptics } from '../utils/haptics';
 
@@ -572,21 +573,6 @@ export function SpotlightSearchModal({
         run: () => {
           finishClose();
           setTimeout(onOpenScanQR, 165);
-        },
-      },
-      {
-        kind: 'action',
-        group: 'actions',
-        id: 'act-flashcard',
-        title: 'Mở Flashcard 3D',
-        description: 'Ôn tập thẻ ghi nhớ lật 3D theo từng môn học.',
-        accent: colors.primary,
-        icon: 'layers-outline',
-        keywords: 'flashcard the nho lat card on tap',
-        keys: ['⌘', '2'],
-        run: () => {
-          finishClose();
-          setTimeout(() => onNavigateTab('flashcard'), 140);
         },
       },
       {
@@ -1232,6 +1218,7 @@ export function SpotlightSearchModal({
       transparent
       animationType="none"
       statusBarTranslucent
+      supportedOrientations={MODAL_SUPPORTED_ORIENTATIONS}
       onRequestClose={finishClose}
     >
       <View style={styles.root}>
@@ -1376,41 +1363,24 @@ export function SpotlightSearchModal({
                 </TouchableOpacity>
               )}
 
-              {/* Inline Segmented Scope Switcher (Tất cả | Học tập | Lệnh) */}
-              <View style={[styles.segmentTrack, { backgroundColor: segmentTrackBg }]}>
-                {SCOPES.map(s => {
-                  const active = effectiveScope === s.id;
-                  return (
-                    <TouchableOpacity
-                      key={s.id}
-                      activeOpacity={0.75}
-                      onPress={() => {
-                        haptics.playSelect();
-                        if (isCommandPrefix && s.id !== 'actions') {
-                          setQuery(query.replace(/^>\s*/, ''));
-                        }
-                        setScope(s.id);
-                      }}
-                      style={[
-                        styles.segmentBtn,
-                        active && { backgroundColor: segmentActiveBg },
-                      ]}
-                    >
-                      <Text
-                        style={[
-                          styles.segmentText,
-                          {
-                            color: active ? colors.text : colors.textMuted,
-                            fontWeight: active ? '600' : '500',
-                          },
-                        ]}
-                      >
-                        {s.label}
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                })}
-              </View>
+              {/* iOS Sliding Segmented Scope Switcher (Tất cả | Học tập | Lệnh) */}
+              <SlidingSegmentedControl
+                options={SCOPES}
+                value={effectiveScope}
+                onChange={nextScope => {
+                  if (isCommandPrefix && nextScope !== 'actions') {
+                    setQuery(query.replace(/^>\s*/, ''));
+                  }
+                  setScope(nextScope);
+                }}
+                trackBg={segmentTrackBg}
+                activeBg={segmentActiveBg}
+                activeTextColor={colors.text}
+                inactiveTextColor={colors.textMuted}
+                height={28}
+                padding={3}
+                style={{ width: isTablet ? 216 : 190 }}
+              />
             </View>
 
             {/* Borderless 2-Pane Body */}

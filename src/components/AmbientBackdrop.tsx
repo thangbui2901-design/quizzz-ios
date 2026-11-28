@@ -16,7 +16,7 @@ function hexToRgba(hex: string, alpha: number): string {
  * Whisper-subtle atmospheric top sheen — adds refined warmth & depth
  * without making the background look foggy or overly glassy.
  */
-export function AmbientBackdrop({ colors }: { colors: AppColors }) {
+export const AmbientBackdrop = React.memo(function AmbientBackdrop({ colors }: { colors: AppColors }) {
   const webWash: ViewStyle | undefined =
     Platform.OS === 'web'
       ? ({
@@ -43,7 +43,7 @@ export function AmbientBackdrop({ colors }: { colors: AppColors }) {
       />
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   fill: {

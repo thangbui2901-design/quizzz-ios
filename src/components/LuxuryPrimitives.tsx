@@ -1,4 +1,4 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useRef, useCallback } from 'react';
 import {
   View,
   Pressable,
@@ -9,17 +9,8 @@ import {
   ViewStyle,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
-import { AppColors } from '../theme/theme';
+import { AppColors, hexToRgba } from '../theme/theme';
 import { haptics } from '../utils/haptics';
-
-function hexToRgba(hex: string, alpha: number): string {
-  const clean = hex.replace('#', '');
-  if (clean.length !== 6) return `rgba(99, 102, 241, ${alpha})`;
-  const r = parseInt(clean.slice(0, 2), 16);
-  const g = parseInt(clean.slice(2, 4), 16);
-  const b = parseInt(clean.slice(4, 6), 16);
-  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
-}
 
 interface SpotlightCardProps {
   children: React.ReactNode;
@@ -34,12 +25,12 @@ interface SpotlightCardProps {
 }
 
 /**
- * Balanced Satin-Matte Bento Card:
- * - Clean satin surface (blends flat minimalism with gentle luxury depth, never overly glossy)
- * - Smooth cursor-tracking radial hover highlight & soft elevation lift
- * - Smoothly rounded corners (`22px`) & spring tap feedback
+ * High-Performance Satin-Matte Bento Card:
+ * - Zero React re-renders on Web mousemove (updates radial glow DOM node via ref)
+ * - Crisp hairline border separation on OLED Obsidian & Lavender Light
+ * - Smooth spring press & subtle hover lift
  */
-export function SpotlightCard({
+export const SpotlightCard = React.memo(function SpotlightCard({
   children,
   colors,
   accentColor,
@@ -52,54 +43,64 @@ export function SpotlightCard({
 }: SpotlightCardProps) {
   const accent = accentColor || colors.primary;
   const [hovered, setHovered] = useState(false);
-  const [mousePos, setMousePos] = useState({ x: 0, y: 0 });
 
+  const cardNodeRef = useRef<React.ComponentRef<typeof View>>(null);
+  const glowNodeRef = useRef<React.ComponentRef<typeof View>>(null);
   const scaleAnim = useRef(new Animated.Value(1)).current;
   const liftAnim = useRef(new Animated.Value(0)).current;
 
-  const handleHoverIn = () => {
+  const handleHoverIn = useCallback(() => {
     setHovered(true);
     if (hoverLift) {
       Animated.spring(liftAnim, {
         toValue: -2.5,
-        speed: 28,
+        speed: 30,
         bounciness: 5,
         useNativeDriver: true,
       }).start();
     }
-  };
+  }, [hoverLift, liftAnim]);
 
-  const handleHoverOut = () => {
+  const handleHoverOut = useCallback(() => {
     setHovered(false);
+    if (Platform.OS === 'web') {
+      const cardEl = cardNodeRef.current as unknown as HTMLElement | null;
+      if (cardEl && cardEl.style) {
+        cardEl.style.transform = 'perspective(900px) rotateX(0deg) rotateY(0deg)';
+      }
+    }
     if (hoverLift) {
       Animated.spring(liftAnim, {
         toValue: 0,
-        speed: 26,
+        speed: 28,
         bounciness: 4,
         useNativeDriver: true,
       }).start();
     }
-  };
+  }, [hoverLift, liftAnim]);
 
-  const handlePressIn = () => {
+  const handlePressIn = useCallback(() => {
     if (!onPress) return;
     Animated.spring(scaleAnim, {
       toValue: 0.985,
-      speed: 45,
+      speed: 48,
       bounciness: 4,
       useNativeDriver: true,
     }).start();
-  };
+  }, [onPress, scaleAnim]);
 
-  const handlePressOut = () => {
+  const handlePressOut = useCallback(() => {
     if (!onPress) return;
     Animated.spring(scaleAnim, {
       toValue: 1,
-      speed: 28,
-      bounciness: 7,
+      speed: 30,
+      bounciness: 6,
       useNativeDriver: true,
     }).start();
-  };
+  }, [onPress, scaleAnim]);
+
+  const cardRim = colors.isDark ? 'rgba(255, 255, 255, 0.065)' : 'rgba(15, 23, 42, 0.055)';
+  const hoverRim = colors.isDark ? 'rgba(255, 255, 255, 0.12)' : 'rgba(15, 23, 42, 0.10)';
 
   const webCardSurface: ViewStyle | undefined =
     Platform.OS === 'web'
@@ -109,49 +110,43 @@ export function SpotlightCard({
               ? colors.cardAlt
               : '#FFFFFF'
             : colors.card,
+          borderWidth: 1,
+          borderColor: hovered ? hoverRim : cardRim,
           boxShadow: colors.isDark
             ? hovered
-              ? `0 14px 32px -10px rgba(0, 0, 0, 0.58), 0 0 22px -10px ${hexToRgba(accent, 0.22)}`
-              : '0 4px 14px -4px rgba(0, 0, 0, 0.34)'
+              ? `0 12px 28px -10px rgba(0, 0, 0, 0.56)`
+              : '0 2px 10px -4px rgba(0, 0, 0, 0.30)'
             : hovered
-            ? `0 14px 30px -10px rgba(15, 23, 42, 0.11), 0 0 18px -8px ${hexToRgba(accent, 0.14)}`
-            : '0 2px 10px -2px rgba(15, 23, 42, 0.06)',
-          transition: 'background-color 180ms ease, box-shadow 200ms ease',
+            ? `0 12px 26px -10px rgba(15, 23, 42, 0.10)`
+            : '0 2px 8px -2px rgba(15, 23, 42, 0.045)',
+          transition: 'background-color 160ms ease, border-color 160ms ease, box-shadow 180ms ease',
           cursor: onPress ? 'pointer' : 'default',
-        } as unknown as ViewStyle)
-      : undefined;
-
-  const webMouseGlow: ViewStyle | undefined =
-    Platform.OS === 'web'
-      ? ({
-          background: `radial-gradient(250px circle at ${mousePos.x}px ${mousePos.y}px, ${hexToRgba(
-            accent,
-            colors.isDark ? 0.13 : 0.09
-          )}, transparent 70%)`,
-          opacity: hovered ? 1 : 0,
-          transition: 'opacity 180ms ease',
         } as unknown as ViewStyle)
       : undefined;
 
   const webCornerTint: ViewStyle | undefined =
     Platform.OS === 'web' && ambientCorner
       ? ({
-          background: `radial-gradient(200px circle at 10% 8%, ${hexToRgba(
+          background: `radial-gradient(190px circle at 10% 8%, ${hexToRgba(
             accent,
-            colors.isDark ? 0.08 : 0.05
-          )}, transparent 72%)`,
+            colors.isDark ? 0.055 : 0.035
+          )}, transparent 70%)`,
         } as unknown as ViewStyle)
       : undefined;
 
   const nativeCardSurface: ViewStyle = {
     backgroundColor: colors.card,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: cardRim,
     shadowColor: '#000',
-    shadowOffset: { width: 0, height: 5 },
-    shadowOpacity: colors.isDark ? 0.26 : 0.06,
-    shadowRadius: 14,
-    elevation: 4,
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: colors.isDark ? 0.22 : 0.05,
+    shadowRadius: 10,
+    elevation: 3,
   };
 
+  // Update DOM style directly — ZERO React re-renders during mouse movement
+  // Combines cursor-tracking radial sheen + subtle VisionOS 3D perspective micro-tilt (±2.4°)
   const webMouseMoveProps =
     Platform.OS === 'web'
       ? {
@@ -161,7 +156,13 @@ export function SpotlightCard({
             clientX?: number;
             clientY?: number;
           }) => {
+            const node = glowNodeRef.current as unknown as HTMLElement | null;
+            const cardEl = cardNodeRef.current as unknown as HTMLElement | null;
             const target = e.currentTarget;
+            let x = 0;
+            let y = 0;
+            let w = 0;
+            let h = 0;
             if (
               target &&
               typeof target.getBoundingClientRect === 'function' &&
@@ -169,46 +170,84 @@ export function SpotlightCard({
               typeof e.clientY === 'number'
             ) {
               const rect = target.getBoundingClientRect();
-              setMousePos({ x: e.clientX - rect.left, y: e.clientY - rect.top });
+              x = e.clientX - rect.left;
+              y = e.clientY - rect.top;
+              w = rect.width;
+              h = rect.height;
             } else if (typeof e.nativeEvent?.offsetX === 'number') {
-              setMousePos({ x: e.nativeEvent.offsetX, y: e.nativeEvent.offsetY || 0 });
+              x = e.nativeEvent.offsetX;
+              y = e.nativeEvent.offsetY || 0;
+            }
+            if (node && node.style) {
+              node.style.background = `radial-gradient(250px circle at ${x}px ${y}px, ${hexToRgba(
+                accent,
+                colors.isDark ? 0.13 : 0.085
+              )}, transparent 68%)`;
+            }
+            if (hoverLift && cardEl && cardEl.style && w > 0 && h > 0) {
+              const nx = (x / w - 0.5) * 2; // -1..1
+              const ny = (y / h - 0.5) * 2; // -1..1
+              const rotY = (nx * 2.4).toFixed(2);
+              const rotX = (-ny * 2.4).toFixed(2);
+              cardEl.style.transform = `perspective(900px) rotateX(${rotX}deg) rotateY(${rotY}deg)`;
             }
           },
         }
       : {};
 
   const innerCard = (
-    <Animated.View
-      style={[
-        styles.cardBase,
-        { borderRadius },
-        Platform.OS === 'web' ? webCardSurface : nativeCardSurface,
-        { transform: [{ translateY: liftAnim }, { scale: scaleAnim }] },
-        contentStyle,
-      ]}
-      {...(webMouseMoveProps as object)}
+    <View
+      ref={cardNodeRef}
+      style={
+        Platform.OS === 'web' && hoverLift
+          ? ({
+              transition: 'transform 180ms cubic-bezier(0.22, 1, 0.36, 1)',
+              willChange: 'transform',
+              flex: 1,
+            } as unknown as ViewStyle)
+          : { flex: 1 }
+      }
     >
-      {/* Delicate Accent Corner Wash (Native & Web) */}
-      {ambientCorner && Platform.OS !== 'web' && (
-        <LinearGradient
-          pointerEvents="none"
-          colors={[hexToRgba(accent, colors.isDark ? 0.08 : 0.05), 'rgba(0,0,0,0)']}
-          start={{ x: 0, y: 0 }}
-          end={{ x: 0.7, y: 0.7 }}
-          style={styles.absFill}
-        />
-      )}
-      {ambientCorner && Platform.OS === 'web' && (
-        <View pointerEvents="none" style={[styles.absFill, webCornerTint]} />
-      )}
+      <Animated.View
+        style={[
+          styles.cardBase,
+          { borderRadius },
+          Platform.OS === 'web' ? webCardSurface : nativeCardSurface,
+          { transform: [{ translateY: liftAnim }, { scale: scaleAnim }] },
+          contentStyle,
+        ]}
+        {...(webMouseMoveProps as object)}
+      >
+        {ambientCorner && Platform.OS !== 'web' && (
+          <LinearGradient
+            pointerEvents="none"
+            colors={[hexToRgba(accent, colors.isDark ? 0.055 : 0.035), 'rgba(0,0,0,0)']}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 0.65, y: 0.65 }}
+            style={styles.absFill}
+          />
+        )}
+        {ambientCorner && Platform.OS === 'web' && (
+          <View pointerEvents="none" style={[styles.absFill, webCornerTint]} />
+        )}
 
-      {/* Smooth Cursor-Tracking Hover Glow */}
-      {Platform.OS === 'web' && (
-        <View pointerEvents="none" style={[styles.absFill, webMouseGlow]} />
-      )}
+        {Platform.OS === 'web' && (
+          <View
+            ref={glowNodeRef}
+            pointerEvents="none"
+            style={[
+              styles.absFill,
+              {
+                opacity: hovered ? 1 : 0,
+                transition: 'opacity 160ms ease',
+              } as unknown as ViewStyle,
+            ]}
+          />
+        )}
 
-      {children}
-    </Animated.View>
+        {children}
+      </Animated.View>
+    </View>
   );
 
   if (!onPress) {
@@ -234,7 +273,7 @@ export function SpotlightCard({
       {innerCard}
     </Pressable>
   );
-}
+});
 
 interface HoverPillButtonProps {
   children: React.ReactNode;
@@ -246,11 +285,9 @@ interface HoverPillButtonProps {
 }
 
 /**
- * Smoothly Rounded Satin Pill Button (`borderRadius: 999`):
- * - Clean matte-satin surface without heavy glass glare
- * - Smooth hover lift, gentle illumination, and tap coordinates for Telegram ripple
+ * Smoothly Rounded Satin Pill Button (`borderRadius: 999`).
  */
-export function HoverPillButton({
+export const HoverPillButton = React.memo(function HoverPillButton({
   children,
   colors,
   variant = 'subtle',
@@ -281,29 +318,23 @@ export function HoverPillButton({
       ? 'rgba(255, 255, 255, 0.10)'
       : 'rgba(15, 23, 42, 0.08)'
     : colors.isDark
-    ? 'rgba(255, 255, 255, 0.055)'
-    : 'rgba(15, 23, 42, 0.045)';
+    ? 'rgba(255, 255, 255, 0.06)'
+    : 'rgba(15, 23, 42, 0.05)';
 
   const webStyle: ViewStyle | undefined =
     Platform.OS === 'web'
       ? ({
           backgroundColor: resolvedBg,
+          borderWidth: variant === 'glass' ? 1 : 0,
+          borderColor: colors.isDark ? 'rgba(255,255,255,0.08)' : 'rgba(15,23,42,0.07)',
           boxShadow: isPrimary
             ? hovered
-              ? `0 8px 20px -6px ${hexToRgba(colors.primary, 0.50)}`
-              : `0 4px 12px -4px ${hexToRgba(colors.primary, 0.34)}`
-            : variant === 'glass'
-            ? colors.isDark
-              ? hovered
-                ? '0 6px 16px -6px rgba(0,0,0,0.48)'
-                : '0 2px 8px -2px rgba(0,0,0,0.28)'
-              : hovered
-              ? '0 6px 16px -6px rgba(15,23,42,0.10)'
-              : '0 2px 6px -2px rgba(15,23,42,0.05)'
+              ? `0 8px 20px -6px ${hexToRgba(colors.primary, 0.48)}`
+              : `0 4px 12px -4px ${hexToRgba(colors.primary, 0.30)}`
             : undefined,
           filter: isPrimary && hovered ? 'brightness(1.07)' : undefined,
           transform: hovered ? 'translateY(-1px)' : 'translateY(0px)',
-          transition: 'all 160ms cubic-bezier(0.22, 1, 0.36, 1)',
+          transition: 'all 150ms cubic-bezier(0.22, 1, 0.36, 1)',
           cursor: 'pointer',
         } as unknown as ViewStyle)
       : undefined;
@@ -334,7 +365,7 @@ export function HoverPillButton({
         Animated.spring(scaleAnim, {
           toValue: 1,
           speed: 30,
-          bounciness: 7,
+          bounciness: 6,
           useNativeDriver: true,
         }).start();
       }}
@@ -353,7 +384,7 @@ export function HoverPillButton({
       </Animated.View>
     </Pressable>
   );
-}
+});
 
 const styles = StyleSheet.create({
   cardBase: {

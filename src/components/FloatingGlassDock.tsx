@@ -8,7 +8,7 @@ import {
   StyleSheet,
   ViewStyle,
 } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { MainTab } from '../types';
 import { AppColors, hexToRgba, useResponsive } from '../theme/theme';
@@ -38,7 +38,9 @@ function DockIconButton({
   badgeCount,
   width,
   height,
+  waveDistance,
   colors,
+  onHoverChange,
   onPress,
 }: {
   icon: keyof typeof Ionicons.glyphMap;
@@ -47,47 +49,43 @@ function DockIconButton({
   badgeCount?: number;
   width: number;
   height: number;
+  waveDistance: number | null; // 0 = directly hovered, 1 = adjacent neighbor
   colors: AppColors;
+  onHoverChange?: (hovering: boolean) => void;
   onPress: () => void;
 }) {
   const [hovered, setHovered] = useState(false);
   const scaleAnim = useRef(new Animated.Value(1)).current;
   const liftAnim = useRef(new Animated.Value(0)).current;
 
-  const handleHoverIn = () => {
-    setHovered(true);
+  // Authentic macOS Dock Neighbor Wave Magnification!
+  useEffect(() => {
+    const targetScale = waveDistance === 0 ? 1.24 : waveDistance === 1 ? 1.1 : 1;
+    const targetLift = waveDistance === 0 ? -4.5 : waveDistance === 1 ? -1.8 : 0;
     Animated.parallel([
       Animated.spring(scaleAnim, {
-        toValue: 1.12,
+        toValue: targetScale,
         speed: 32,
         bounciness: 8,
         useNativeDriver: true,
       }),
       Animated.spring(liftAnim, {
-        toValue: -2,
+        toValue: targetLift,
         speed: 32,
-        bounciness: 6,
+        bounciness: 7,
         useNativeDriver: true,
       }),
     ]).start();
+  }, [waveDistance]);
+
+  const handleHoverIn = () => {
+    setHovered(true);
+    onHoverChange?.(true);
   };
 
   const handleHoverOut = () => {
     setHovered(false);
-    Animated.parallel([
-      Animated.spring(scaleAnim, {
-        toValue: 1,
-        speed: 28,
-        bounciness: 6,
-        useNativeDriver: true,
-      }),
-      Animated.spring(liftAnim, {
-        toValue: 0,
-        speed: 28,
-        bounciness: 6,
-        useNativeDriver: true,
-      }),
-    ]).start();
+    onHoverChange?.(false);
   };
 
   return (
@@ -109,7 +107,7 @@ function DockIconButton({
         }}
         onPressOut={() => {
           Animated.spring(scaleAnim, {
-            toValue: hovered ? 1.12 : 1,
+            toValue: hovered ? 1.24 : 1,
             speed: 30,
             bounciness: 8,
             useNativeDriver: true,
@@ -160,6 +158,7 @@ export function FloatingGlassDock({
 }: FloatingGlassDockProps) {
   const insets = useSafeAreaInsets();
   const { isTablet } = useResponsive();
+  const [hoveredSlot, setHoveredSlot] = useState<number | null>(null);
 
   const itemWidth = isTablet ? 52 : 48;
   const itemHeight = 42;
@@ -245,8 +244,9 @@ export function FloatingGlassDock({
             />
           </Animated.View>
 
-          {tabs.map(tab => {
+          {tabs.map((tab, idx) => {
             const active = activeTab === tab.id;
+            const waveDist = hoveredSlot === null ? null : Math.abs(hoveredSlot - idx);
             return (
               <DockIconButton
                 key={tab.id}
@@ -256,7 +256,9 @@ export function FloatingGlassDock({
                 badgeCount={tab.id === 'revision' ? revisionBadgeCount : undefined}
                 width={itemWidth}
                 height={itemHeight}
+                waveDistance={waveDist}
                 colors={colors}
+                onHoverChange={h => setHoveredSlot(h ? idx : prev => (prev === idx ? null : prev))}
                 onPress={() => onSelectTab(tab.id)}
               />
             );
@@ -282,7 +284,11 @@ export function FloatingGlassDock({
               active={spotlightOpen}
               width={44}
               height={itemHeight}
+              waveDistance={hoveredSlot === null ? null : Math.abs(hoveredSlot - tabs.length)}
               colors={colors}
+              onHoverChange={h =>
+                setHoveredSlot(h ? tabs.length : prev => (prev === tabs.length ? null : prev))
+              }
               onPress={onOpenSpotlight}
             />
           </>

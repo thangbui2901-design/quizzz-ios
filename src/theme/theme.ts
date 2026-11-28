@@ -305,6 +305,20 @@ export const AVATAR_PRESETS = [
   { id: 'star', bg: 'rgba(10, 132, 255, 0.22)', emoji: '✨', label: 'Thủ khoa' },
 ];
 
+export const MODAL_SUPPORTED_ORIENTATIONS: (
+  | 'portrait'
+  | 'portrait-upside-down'
+  | 'landscape'
+  | 'landscape-left'
+  | 'landscape-right'
+)[] = [
+  'portrait',
+  'portrait-upside-down',
+  'landscape',
+  'landscape-left',
+  'landscape-right',
+];
+
 export function useResponsive() {
   const { width, height } = useWindowDimensions();
   const isWeb = Platform.OS === 'web';

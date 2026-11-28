@@ -12,10 +12,11 @@ import {
   ViewStyle,
 } from 'react-native';
 import { BlurView } from 'expo-blur';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { Subject, Quiz, Question, QuizAttempt, QuestionGroup } from '../types';
 import {
   AppColors,
+  MODAL_SUPPORTED_ORIENTATIONS,
   TYPO,
   hexToRgba,
   resolveSubjectIonicon,
@@ -57,18 +58,140 @@ function toIsoDate(year: number, monthIndex: number, day: number): string {
   return `${year}-${String(monthIndex + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
 }
 
-function addDaysToToday(days: number): string {
+export function addDaysToToday(days: number): string {
   const dt = new Date();
   dt.setDate(dt.getDate() + days);
   return toIsoDate(dt.getFullYear(), dt.getMonth(), dt.getDate());
 }
 
-function parseIsoParts(val: string): { year: number; month: number; day: number } | null {
+export function parseIsoParts(val: string): { year: number; month: number; day: number } | null {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(val)) return null;
   const [year, m, day] = val.split('-').map(Number);
   const dt = new Date(year, m - 1, day);
   if (dt.getFullYear() !== year || dt.getMonth() !== m - 1 || dt.getDate() !== day) return null;
   return { year, month: m - 1, day };
+}
+
+export interface SubjectKpiStat {
+  totalQuestions: number;
+  masteredCount: number;
+  remainingCount: number;
+  todayPracticedCount: number;
+  dailyKpi: number;
+  daysLeft: number | null;
+  prioritizedQuestions: Question[];
+}
+
+export function computeSubjectKpiStats(
+  subjects: Subject[],
+  quizzes: Quiz[],
+  attempts: QuizAttempt[],
+  todayKey: string
+): Record<string, SubjectKpiStat> {
+  const map: Record<string, SubjectKpiStat> = {};
+
+  subjects.forEach(sub => {
+    const subQuizzes = quizzes.filter(q => q.subjectId === sub.id);
+    const subAttempts = attempts.filter(a => a.subjectId === sub.id);
+
+    const everMasteredIds = new Set<string>();
+    const todayMasteredIds = new Set<string>();
+
+    subAttempts.forEach(att => {
+      const attDateKey = dateKeyFromTimestamp(att.createdAt);
+      subQuizzes.forEach(qz => {
+        qz.questions.forEach(ques => {
+          if (ques.id in att.answers && evaluateQuestionAnswer(ques, att.answers[ques.id])) {
+            everMasteredIds.add(ques.id);
+            if (attDateKey === todayKey) todayMasteredIds.add(ques.id);
+          }
+        });
+      });
+    });
+
+    const unmasteredPool: Question[] = [];
+    const masteredPool: Question[] = [];
+    let totalQuestions = 0;
+
+    subQuizzes.forEach(qz => {
+      qz.questions.forEach(ques => {
+        if (!ques.content.trim()) return;
+        totalQuestions++;
+        const isMastered =
+          everMasteredIds.has(ques.id) || Boolean(ques.correctStreak && ques.correctStreak >= 1);
+        const enrichedQ: Question = { ...ques, groupId: qz.id, sourceQuizId: qz.id };
+        if (isMastered) masteredPool.push(enrichedQ);
+        else unmasteredPool.push(enrichedQ);
+      });
+    });
+
+    unmasteredPool.sort((a, b) => (b.wrongStreak || 0) - (a.wrongStreak || 0));
+
+    const masteredCount = totalQuestions - unmasteredPool.length;
+    const remainingCount = unmasteredPool.length;
+    const todayPracticedCount = subAttempts
+      .filter(att => dateKeyFromTimestamp(att.createdAt) === todayKey)
+      .reduce((sum, att) => sum + att.totalQuestions, 0);
+
+    const daysLeft = sub.examDate ? getDaysUntilExam(sub.examDate) : null;
+
+    let dailyKpi = 0;
+    if (daysLeft !== null && daysLeft >= 0 && totalQuestions > 0) {
+      const remainingAtStartOfToday = remainingCount + todayMasteredIds.size;
+      const effectiveDays = Math.max(1, daysLeft);
+      dailyKpi =
+        remainingAtStartOfToday > 0
+          ? Math.ceil(remainingAtStartOfToday / effectiveDays)
+          : Math.min(15, totalQuestions);
+    }
+
+    map[sub.id] = {
+      totalQuestions,
+      masteredCount,
+      remainingCount,
+      todayPracticedCount,
+      dailyKpi,
+      daysLeft,
+      prioritizedQuestions: unmasteredPool.length > 0 ? unmasteredPool : masteredPool,
+    };
+  });
+
+  return map;
+}
+
+export function buildKpiVirtualQuiz(
+  sub: Subject,
+  stat: SubjectKpiStat,
+  quizzes: Quiz[]
+): { virtualQuiz: Quiz; selectedQuestions: Question[] } {
+  const takeCount = Math.max(1, Math.min(stat.dailyKpi || 20, stat.prioritizedQuestions.length));
+  const selectedQuestions = stat.prioritizedQuestions.slice(0, takeCount);
+
+  const groupMap = new Map<string, QuestionGroup>();
+  selectedQuestions.forEach(q => {
+    const qzId = q.sourceQuizId || 'default';
+    if (!groupMap.has(qzId)) {
+      const foundQuiz = quizzes.find(item => item.id === qzId);
+      groupMap.set(qzId, { id: qzId, name: foundQuiz?.title || sub.name, type: 'SINGLE ANSWER' });
+    }
+  });
+
+  const virtualQuiz: Quiz = {
+    id: generateId(),
+    subjectId: sub.id,
+    title: `KPI Hôm Nay — ${sub.name} (${takeCount} câu)`,
+    description: 'Bộ câu hỏi ưu tiên chưa thuộc / hay sai để đạt KPI ngày.',
+    timeLimitMinutes: Math.max(10, Math.ceil(takeCount * 0.8)),
+    defaultMode: 'practice',
+    shuffleQuestions: false,
+    shuffleOptions: true,
+    groups: Array.from(groupMap.values()),
+    questions: selectedQuestions,
+    createdAt: Date.now(),
+    updatedAt: Date.now(),
+  };
+
+  return { virtualQuiz, selectedQuestions };
 }
 
 function formatFullViDate(iso: string): string {
@@ -94,7 +217,7 @@ interface ScheduleModalProps {
   onSave: () => void;
 }
 
-function ExamScheduleModal({
+export function ExamScheduleModal({
   visible,
   lockSubject,
   subjects,
@@ -203,7 +326,13 @@ function ExamScheduleModal({
       : undefined;
 
   return (
-    <Modal visible={visible} transparent animationType="none" onRequestClose={onClose}>
+    <Modal
+      visible={visible}
+      transparent
+      animationType="none"
+      supportedOrientations={MODAL_SUPPORTED_ORIENTATIONS}
+      onRequestClose={onClose}
+    >
       <View
         style={[
           styles.modalOverlay,
@@ -584,88 +713,10 @@ export function ExamCountdownPacer({
 
   const todayKey = useMemo(() => getTodayDateKey(), []);
 
-  const subjectStatsMap = useMemo(() => {
-    const map: Record<
-      string,
-      {
-        totalQuestions: number;
-        masteredCount: number;
-        remainingCount: number;
-        todayPracticedCount: number;
-        dailyKpi: number;
-        daysLeft: number | null;
-        prioritizedQuestions: Question[];
-      }
-    > = {};
-
-    subjects.forEach(sub => {
-      const subQuizzes = quizzes.filter(q => q.subjectId === sub.id);
-      const subAttempts = attempts.filter(a => a.subjectId === sub.id);
-
-      const everMasteredIds = new Set<string>();
-      const todayMasteredIds = new Set<string>();
-
-      subAttempts.forEach(att => {
-        const attDateKey = dateKeyFromTimestamp(att.createdAt);
-        subQuizzes.forEach(qz => {
-          qz.questions.forEach(ques => {
-            if (ques.id in att.answers && evaluateQuestionAnswer(ques, att.answers[ques.id])) {
-              everMasteredIds.add(ques.id);
-              if (attDateKey === todayKey) todayMasteredIds.add(ques.id);
-            }
-          });
-        });
-      });
-
-      const unmasteredPool: Question[] = [];
-      const masteredPool: Question[] = [];
-      let totalQuestions = 0;
-
-      subQuizzes.forEach(qz => {
-        qz.questions.forEach(ques => {
-          if (!ques.content.trim()) return;
-          totalQuestions++;
-          const isMastered =
-            everMasteredIds.has(ques.id) || Boolean(ques.correctStreak && ques.correctStreak >= 1);
-          const enrichedQ: Question = { ...ques, groupId: qz.id, sourceQuizId: qz.id };
-          if (isMastered) masteredPool.push(enrichedQ);
-          else unmasteredPool.push(enrichedQ);
-        });
-      });
-
-      unmasteredPool.sort((a, b) => (b.wrongStreak || 0) - (a.wrongStreak || 0));
-
-      const masteredCount = totalQuestions - unmasteredPool.length;
-      const remainingCount = unmasteredPool.length;
-      const todayPracticedCount = subAttempts
-        .filter(att => dateKeyFromTimestamp(att.createdAt) === todayKey)
-        .reduce((sum, att) => sum + att.totalQuestions, 0);
-
-      const daysLeft = sub.examDate ? getDaysUntilExam(sub.examDate) : null;
-
-      let dailyKpi = 0;
-      if (daysLeft !== null && daysLeft >= 0 && totalQuestions > 0) {
-        const remainingAtStartOfToday = remainingCount + todayMasteredIds.size;
-        const effectiveDays = Math.max(1, daysLeft);
-        dailyKpi =
-          remainingAtStartOfToday > 0
-            ? Math.ceil(remainingAtStartOfToday / effectiveDays)
-            : Math.min(15, totalQuestions);
-      }
-
-      map[sub.id] = {
-        totalQuestions,
-        masteredCount,
-        remainingCount,
-        todayPracticedCount,
-        dailyKpi,
-        daysLeft,
-        prioritizedQuestions: unmasteredPool.length > 0 ? unmasteredPool : masteredPool,
-      };
-    });
-
-    return map;
-  }, [subjects, quizzes, attempts, todayKey]);
+  const subjectStatsMap = useMemo(
+    () => computeSubjectKpiStats(subjects, quizzes, attempts, todayKey),
+    [subjects, quizzes, attempts, todayKey]
+  );
 
   const remainingQuestionsMap = useMemo(() => {
     const out: Record<string, { remaining: number; total: number }> = {};
@@ -912,7 +963,14 @@ export function ExamCountdownPacer({
 
   const scheduledSubjects = subjects
     .filter(s => Boolean(s.examDate))
-    .sort((a, b) => (a.examDate || '').localeCompare(b.examDate || ''));
+    .sort((a, b) => {
+      const aDays = getDaysUntilExam(a.examDate!);
+      const bDays = getDaysUntilExam(b.examDate!);
+      const aPast = aDays < 0 ? 1 : 0;
+      const bPast = bDays < 0 ? 1 : 0;
+      if (aPast !== bPast) return aPast - bPast;
+      return (a.examDate || '').localeCompare(b.examDate || '');
+    });
 
   const cardWidth = isWideDesktop ? '23.8%' : isLargeTablet ? '31.8%' : isTablet ? '48.6%' : '100%';
 
@@ -968,7 +1026,7 @@ export function ExamCountdownPacer({
         <View
           style={[
             styles.grid,
-            isTablet && { flexDirection: 'row', flexWrap: 'wrap' },
+            isTablet && { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'stretch' },
           ]}
         >
           {scheduledSubjects.map(sub => {
@@ -981,6 +1039,10 @@ export function ExamCountdownPacer({
               stat.dailyKpi > 0
                 ? Math.min(100, Math.round((stat.todayPracticedCount / stat.dailyKpi) * 100))
                 : 100;
+            const overallPct =
+              stat.totalQuestions > 0
+                ? Math.round((stat.masteredCount / stat.totalQuestions) * 100)
+                : 0;
 
             return (
               <SpotlightCard
@@ -989,99 +1051,152 @@ export function ExamCountdownPacer({
                 accentColor={sub.color || colors.primary}
                 ambientCorner
                 style={{ width: cardWidth }}
-                contentStyle={styles.card}
+                contentStyle={[styles.card, { flex: 1, justifyContent: 'space-between' }]}
               >
-                <View style={styles.spaceBetween}>
-                  <View style={[styles.rowCenter, { flex: 1 }]}>
-                    <View style={[styles.dot, { backgroundColor: sub.color }]} />
-                    <Text
-                      style={{ fontSize: 15, fontWeight: '600', color: colors.text, flex: 1 }}
-                      numberOfLines={1}
-                    >
-                      {sub.name}
-                    </Text>
-                  </View>
-                  <View style={styles.rowCenter}>
-                    <View
-                      style={[
-                        styles.badge,
-                        {
-                          backgroundColor: isPast
-                            ? colors.cardAlt
-                            : isUrgent
-                            ? colors.dangerSoft
-                            : colors.primarySoft,
-                        },
-                      ]}
-                    >
+                <View>
+                  <View style={styles.spaceBetween}>
+                    <View style={[styles.rowCenter, { flex: 1 }]}>
+                      <View style={[styles.dot, { backgroundColor: sub.color }]} />
                       <Text
-                        style={{
-                          fontSize: 11,
-                          fontWeight: '600',
-                          color: isPast
-                            ? colors.textMuted
-                            : isUrgent
-                            ? colors.danger
-                            : colors.primary,
-                        }}
+                        style={{ fontSize: 15, fontWeight: '600', color: colors.text, flex: 1 }}
+                        numberOfLines={1}
                       >
-                        {isPast ? 'Đã thi' : daysLeft === 0 ? 'Hôm nay' : `Còn ${daysLeft} ngày`}
+                        {sub.name}
                       </Text>
                     </View>
-                    <BouncePressable onPress={() => openDateModal(sub.id, sub.examDate)}>
-                      <Ionicons name="create-outline" size={16} color={colors.textMuted} />
-                    </BouncePressable>
+                    <View style={styles.rowCenter}>
+                      <View
+                        style={[
+                          styles.badge,
+                          {
+                            backgroundColor: isPast
+                              ? colors.cardAlt
+                              : isUrgent
+                              ? colors.dangerSoft
+                              : colors.primarySoft,
+                          },
+                        ]}
+                      >
+                        <Text
+                          style={{
+                            fontSize: 11,
+                            fontWeight: '600',
+                            color: isPast
+                              ? colors.textMuted
+                              : isUrgent
+                              ? colors.danger
+                              : colors.primary,
+                          }}
+                        >
+                          {isPast ? 'Đã thi' : daysLeft === 0 ? 'Hôm nay' : `Còn ${daysLeft} ngày`}
+                        </Text>
+                      </View>
+                      <BouncePressable onPress={() => openDateModal(sub.id, sub.examDate)}>
+                        <Ionicons name="create-outline" size={16} color={colors.textMuted} />
+                      </BouncePressable>
+                    </View>
                   </View>
+
+                  <Text style={{ fontSize: 12, color: colors.textMuted, marginTop: 6 }}>
+                    {formatDateVi(sub.examDate!)} · Đã thuộc {stat.masteredCount}/{stat.totalQuestions} câu
+                  </Text>
                 </View>
 
-                <Text style={{ fontSize: 12, color: colors.textMuted, marginTop: 6 }}>
-                  {formatDateVi(sub.examDate!)} · Đã thuộc {stat.masteredCount}/{stat.totalQuestions} câu
-                </Text>
-
-                {!isPast && stat.totalQuestions > 0 && (
-                  <View style={[styles.kpiBox, { backgroundColor: colors.cardAlt }]}>
-                    <View style={styles.spaceBetween}>
-                      <Text style={{ fontSize: 12, fontWeight: '600', color: colors.textSecondary }}>
-                        KPI hôm nay
-                      </Text>
-                      <Text style={{ fontSize: 12, fontWeight: '700', color: colors.primary }}>
-                        {stat.todayPracticedCount} / {stat.dailyKpi} câu
-                      </Text>
+                {!isPast && stat.totalQuestions > 0 ? (
+                  <View>
+                    <View style={[styles.kpiBox, { backgroundColor: colors.cardAlt }]}>
+                      <View style={styles.spaceBetween}>
+                        <Text style={{ fontSize: 12, fontWeight: '600', color: colors.textSecondary }}>
+                          KPI hôm nay
+                        </Text>
+                        <Text style={{ fontSize: 12, fontWeight: '700', color: colors.primary }}>
+                          {stat.todayPracticedCount} / {stat.dailyKpi} câu
+                        </Text>
+                      </View>
+                      <AnimatedProgressBar
+                        percent={kpiPercent}
+                        fillColor={colors.success}
+                        trackColor={colors.card}
+                        height={6}
+                      />
                     </View>
-                    <AnimatedProgressBar
-                      percent={kpiPercent}
-                      fillColor={colors.success}
-                      trackColor={colors.card}
-                      height={6}
-                    />
-                  </View>
-                )}
 
-                {!isPast && stat.totalQuestions > 0 && (
-                  <HoverPillButton
-                    colors={colors}
-                    variant={kpiDoneToday ? 'subtle' : 'primary'}
-                    onPress={() => handleLaunchKpiSession(sub)}
-                    contentStyle={[
-                      styles.fullBtn,
-                      kpiDoneToday && { backgroundColor: colors.successSoft },
-                    ]}
-                  >
-                    <Ionicons
-                      name={kpiDoneToday ? 'checkmark-circle' : 'play'}
-                      size={15}
-                      color={kpiDoneToday ? colors.success : '#FFF'}
-                    />
-                    <Text
-                      style={{
-                        fontSize: 13,
-                        fontWeight: '600',
-                        color: kpiDoneToday ? colors.success : '#FFF',
-                      }}
+                    <HoverPillButton
+                      colors={colors}
+                      variant={kpiDoneToday ? 'subtle' : 'primary'}
+                      onPress={() => handleLaunchKpiSession(sub)}
+                      contentStyle={[
+                        styles.fullBtn,
+                        kpiDoneToday && { backgroundColor: colors.successSoft },
+                      ]}
                     >
-                      {kpiDoneToday ? 'Hoàn thành KPI · Ôn thêm' : `Ôn ngay ${stat.dailyKpi} câu`}
-                    </Text>
-                  </HoverPillButton>
+                      <Ionicons
+                        name={kpiDoneToday ? 'checkmark-circle' : 'play'}
+                        size={15}
+                        color={kpiDoneToday ? colors.success : '#FFF'}
+                      />
+                      <Text
+                        style={{
+                          fontSize: 13,
+                          fontWeight: '600',
+                          color: kpiDoneToday ? colors.success : '#FFF',
+                        }}
+                      >
+                        {kpiDoneToday ? 'Hoàn thành KPI · Ôn thêm' : `Ôn ngay ${stat.dailyKpi} câu`}
+                      </Text>
+                    </HoverPillButton>
+                  </View>
+                ) : (
+                  <View>
+                    <View style={[styles.kpiBox, { backgroundColor: colors.cardAlt }]}>
+                      <View style={styles.spaceBetween}>
+                        <Text style={{ fontSize: 12, fontWeight: '600', color: colors.textSecondary }}>
+                          {isPast ? 'Mức độ hoàn thành' : 'Chưa có câu hỏi'}
+                        </Text>
+                        <Text
+                          style={{
+                            fontSize: 12,
+                            fontWeight: '700',
+                            color: overallPct >= 80 ? colors.success : colors.textSecondary,
+                          }}
+                        >
+                          {overallPct}%
+                        </Text>
+                      </View>
+                      <AnimatedProgressBar
+                        percent={overallPct}
+                        fillColor={overallPct >= 80 ? colors.success : sub.color || colors.primary}
+                        trackColor={colors.card}
+                        height={6}
+                      />
+                    </View>
+
+                    <HoverPillButton
+                      colors={colors}
+                      variant="subtle"
+                      onPress={() =>
+                        stat.totalQuestions > 0
+                          ? handleLaunchKpiSession(sub)
+                          : openDateModal(sub.id, sub.examDate)
+                      }
+                      contentStyle={styles.fullBtn}
+                    >
+                      <Ionicons
+                        name={stat.totalQuestions > 0 ? 'refresh-outline' : 'calendar-outline'}
+                        size={15}
+                        color={colors.textSecondary}
+                      />
+                      <Text
+                        style={{
+                          fontSize: 13,
+                          fontWeight: '600',
+                          color: colors.textSecondary,
+                        }}
+                      >
+                        {stat.totalQuestions > 0 ? 'Ôn tập lại' : 'Cập nhật lịch thi'}
+                      </Text>
+                    </HoverPillButton>
+                  </View>
                 )}
               </SpotlightCard>
             );

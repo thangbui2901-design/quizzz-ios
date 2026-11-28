@@ -14,10 +14,11 @@ import {
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { BlurView } from 'expo-blur';
 import * as Clipboard from 'expo-clipboard';
-import { Ionicons } from '@expo/vector-icons';
-import { AppColors, TYPO, hexToRgba, softShadow } from '../theme/theme';
+import Ionicons from '@expo/vector-icons/Ionicons';
+import { AppColors, MODAL_SUPPORTED_ORIENTATIONS, TYPO, hexToRgba, softShadow } from '../theme/theme';
 import { decodeQuizFromShareString, DecodedSharedQuiz } from '../utils/shareCodec';
 import { HoverPillButton } from './LuxuryPrimitives';
+import { SlidingSegmentedControl } from './AnimatedPrimitives';
 import { haptics } from '../utils/haptics';
 
 interface ScanQRModalProps {
@@ -152,7 +153,13 @@ export function ScanQRModal({
       : undefined;
 
   return (
-    <Modal visible={visible} transparent animationType="none" onRequestClose={onClose}>
+    <Modal
+      visible={visible}
+      transparent
+      animationType="none"
+      supportedOrientations={MODAL_SUPPORTED_ORIENTATIONS}
+      onRequestClose={onClose}
+    >
       <View
         style={[
           styles.overlay,
@@ -208,54 +215,40 @@ export function ScanQRModal({
             </HoverPillButton>
           </View>
 
-          {/* Rounded Pill Segment Control */}
-          <View style={[styles.segment, { backgroundColor: colors.cardAlt }]}>
-            <HoverPillButton
-              colors={colors}
-              variant={tab === 'camera' ? 'primary' : 'ghost'}
-              onPress={() => setTab('camera')}
-              style={{ flex: 1 }}
-              contentStyle={styles.segmentPill}
-            >
-              <Ionicons
-                name="camera-outline"
-                size={15}
-                color={tab === 'camera' ? '#FFFFFF' : colors.textSecondary}
-              />
-              <Text
-                style={{
-                  fontSize: 13,
-                  fontWeight: '600',
-                  color: tab === 'camera' ? '#FFFFFF' : colors.textSecondary,
-                }}
-              >
-                Quét Camera
-              </Text>
-            </HoverPillButton>
-
-            <HoverPillButton
-              colors={colors}
-              variant={tab === 'paste' ? 'primary' : 'ghost'}
-              onPress={() => setTab('paste')}
-              style={{ flex: 1 }}
-              contentStyle={styles.segmentPill}
-            >
-              <Ionicons
-                name="link-outline"
-                size={15}
-                color={tab === 'paste' ? '#FFFFFF' : colors.textSecondary}
-              />
-              <Text
-                style={{
-                  fontSize: 13,
-                  fontWeight: '600',
-                  color: tab === 'paste' ? '#FFFFFF' : colors.textSecondary,
-                }}
-              >
-                Nhập link / Mã
-              </Text>
-            </HoverPillButton>
-          </View>
+          {/* iOS Sliding Pill Segment Control */}
+          <SlidingSegmentedControl
+            options={[
+              {
+                id: 'camera' as const,
+                label: 'Quét Camera',
+                icon: (
+                  <Ionicons
+                    name="camera-outline"
+                    size={15}
+                    color={tab === 'camera' ? '#FFFFFF' : colors.textSecondary}
+                  />
+                ),
+              },
+              {
+                id: 'paste' as const,
+                label: 'Nhập link / Mã',
+                icon: (
+                  <Ionicons
+                    name="link-outline"
+                    size={15}
+                    color={tab === 'paste' ? '#FFFFFF' : colors.textSecondary}
+                  />
+                ),
+              },
+            ]}
+            value={tab}
+            onChange={setTab}
+            trackBg={colors.cardAlt}
+            activeBg={colors.primary}
+            activeTextColor="#FFFFFF"
+            inactiveTextColor={colors.textSecondary}
+            height={36}
+          />
 
           {/* Body Content */}
           {tab === 'camera' ? (

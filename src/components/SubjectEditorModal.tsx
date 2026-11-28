@@ -12,10 +12,11 @@ import {
   ViewStyle,
 } from 'react-native';
 import { BlurView } from 'expo-blur';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import {
   AppColors,
   SUBJECT_COLORS,
+  MODAL_SUPPORTED_ORIENTATIONS,
   SUBJECT_ICONS,
   TYPO,
   hexToRgba,
@@ -116,7 +117,13 @@ export function SubjectEditorModal({
   const canSave = name.trim().length > 0;
 
   return (
-    <Modal visible={visible} transparent animationType="none" onRequestClose={onClose}>
+    <Modal
+      visible={visible}
+      transparent
+      animationType="none"
+      supportedOrientations={MODAL_SUPPORTED_ORIENTATIONS}
+      onRequestClose={onClose}
+    >
       <View
         style={[
           styles.overlay,

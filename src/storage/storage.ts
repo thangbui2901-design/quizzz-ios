@@ -1,11 +1,12 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { Subject, Quiz, QuizAttempt, BackupData, AppSettings } from '../types';
+import { Subject, Quiz, QuizAttempt, BackupData, AppSettings, ExamDraft } from '../types';
 
 const KEYS = {
   SUBJECTS: '@quiznote/subjects',
   QUIZZES: '@quiznote/quizzes',
   ATTEMPTS: '@quiznote/attempts',
   SETTINGS: '@quiznote/settings',
+  EXAM_DRAFT: '@quiznote/exam_draft',
 };
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -16,12 +17,16 @@ export const DEFAULT_SETTINGS: AppSettings = {
   examFontSize: 16,
   autoNextSeconds: 2,
   hapticsEnabled: true,
+  soundEnabled: true,
   autoNextDefault: true,
   displayName: 'Học viên Quizzz',
   roleLabel: 'Sinh viên',
   avatarId: 'student1',
   hasSeenOnboarding: false,
   favoriteSubjectIds: [],
+  kpiReminderEnabled: false,
+  kpiReminderHour: 20,
+  kpiReminderMinute: 0,
 };
 
 async function readJson<T>(key: string, fallback: T): Promise<T> {
@@ -130,8 +135,23 @@ export const storageService = {
     );
   },
 
+  async getExamDraft(): Promise<ExamDraft | null> {
+    const draft = await readJson<ExamDraft | null>(KEYS.EXAM_DRAFT, null);
+    if (!draft || !draft.session?.quiz || !Array.isArray(draft.session.questions)) return null;
+    if (draft.session.questions.length === 0) return null;
+    return draft;
+  },
+
+  async saveExamDraft(draft: ExamDraft): Promise<void> {
+    await writeJson(KEYS.EXAM_DRAFT, draft);
+  },
+
+  async clearExamDraft(): Promise<void> {
+    await AsyncStorage.removeItem(KEYS.EXAM_DRAFT);
+  },
+
   async clearAllData(): Promise<void> {
-    await AsyncStorage.multiRemove([KEYS.SUBJECTS, KEYS.QUIZZES, KEYS.ATTEMPTS]);
+    await AsyncStorage.multiRemove([KEYS.SUBJECTS, KEYS.QUIZZES, KEYS.ATTEMPTS, KEYS.EXAM_DRAFT]);
   },
 
   async importBackup(data: BackupData): Promise<void> {

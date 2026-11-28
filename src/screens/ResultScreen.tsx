@@ -1,7 +1,7 @@
-import React, { useState, useMemo } from 'react';
-import { View, Text, ScrollView, StyleSheet } from 'react-native';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
+import { View, Text, ScrollView, Animated, Easing, StyleSheet } from 'react-native';
 import Svg, { Circle, Defs, LinearGradient as SvgLinearGradient, Stop } from 'react-native-svg';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { QuizAttempt, Quiz, Question } from '../types';
 import { AppColors, TYPO, useResponsive } from '../theme/theme';
@@ -10,6 +10,114 @@ import { MathText } from '../components/MathText';
 import { FadeInSlide } from '../components/AnimatedPrimitives';
 import { SpotlightCard, HoverPillButton } from '../components/LuxuryPrimitives';
 import { haptics } from '../utils/haptics';
+import { soundEffects } from '../utils/soundEffects';
+
+const AnimatedCircle = Animated.createAnimatedComponent(Circle);
+
+const CONFETTI_PIECES = Array.from({ length: 22 }, (_, i) => {
+  const spread = ((i % 11) - 5) * 34 + (i % 2 === 0 ? 10 : -10);
+  const colors = ['#6366F1', '#34D399', '#FACC15', '#38BDF8', '#F472B6', '#FB923C'];
+  return {
+    id: i,
+    dx: spread,
+    dy: 170 + (i % 5) * 44,
+    rot: (i % 2 === 0 ? 1 : -1) * (180 + (i % 4) * 90),
+    w: i % 3 === 0 ? 9 : 7,
+    h: i % 3 === 0 ? 9 : 13,
+    color: colors[i % colors.length],
+    delay: (i % 6) * 45,
+  };
+});
+
+/** Lightweight 60fps native-driver celebratory confetti burst (auto-unmounts after finishing). */
+function ConfettiBurst() {
+  const [done, setDone] = useState(false);
+  const anims = useRef(CONFETTI_PIECES.map(() => new Animated.Value(0))).current;
+
+  useEffect(() => {
+    const parallel = Animated.parallel(
+      anims.map((val, idx) =>
+        Animated.sequence([
+          Animated.delay(CONFETTI_PIECES[idx].delay),
+          Animated.timing(val, {
+            toValue: 1,
+            duration: 1550,
+            easing: Easing.out(Easing.cubic),
+            useNativeDriver: true,
+          }),
+        ])
+      )
+    );
+    parallel.start(({ finished }) => {
+      if (finished) setDone(true);
+    });
+    return () => parallel.stop();
+  }, []);
+
+  if (done) return null;
+
+  return (
+    <View
+      pointerEvents="none"
+      style={{
+        position: 'absolute',
+        top: 64,
+        left: 0,
+        right: 0,
+        height: 320,
+        alignItems: 'center',
+        zIndex: 50,
+        overflow: 'hidden',
+      }}
+    >
+      {CONFETTI_PIECES.map((piece, idx) => {
+        const a = anims[idx];
+        return (
+          <Animated.View
+            key={piece.id}
+            style={{
+              position: 'absolute',
+              width: piece.w,
+              height: piece.h,
+              borderRadius: piece.w === piece.h ? piece.w / 2 : 3,
+              backgroundColor: piece.color,
+              opacity: a.interpolate({
+                inputRange: [0, 0.15, 0.75, 1],
+                outputRange: [0, 1, 0.9, 0],
+              }),
+              transform: [
+                {
+                  translateX: a.interpolate({
+                    inputRange: [0, 1],
+                    outputRange: [0, piece.dx],
+                  }),
+                },
+                {
+                  translateY: a.interpolate({
+                    inputRange: [0, 0.25, 1],
+                    outputRange: [0, -36, piece.dy],
+                  }),
+                },
+                {
+                  rotate: a.interpolate({
+                    inputRange: [0, 1],
+                    outputRange: ['0deg', `${piece.rot}deg`],
+                  }),
+                },
+                {
+                  scale: a.interpolate({
+                    inputRange: [0, 0.2, 1],
+                    outputRange: [0.4, 1.15, 0.75],
+                  }),
+                },
+              ],
+            }}
+          />
+        );
+      })}
+    </View>
+  );
+}
 
 interface ResultScreenProps {
   attempt: QuizAttempt;
@@ -40,7 +148,27 @@ function ScoreRing({
   const radius = (size - strokeWidth) / 2;
   const circumference = 2 * Math.PI * radius;
   const clamped = Math.max(0, Math.min(100, percent));
-  const strokeDashoffset = circumference - (circumference * clamped) / 100;
+  const ringAnim = useRef(new Animated.Value(0)).current;
+  const [displayPct, setDisplayPct] = useState(0);
+
+  useEffect(() => {
+    ringAnim.setValue(0);
+    const id = ringAnim.addListener(({ value }) => {
+      setDisplayPct(Math.round(value));
+    });
+    Animated.timing(ringAnim, {
+      toValue: clamped,
+      duration: 780,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: false,
+    }).start();
+    return () => ringAnim.removeListener(id);
+  }, [clamped]);
+
+  const animatedOffset = ringAnim.interpolate({
+    inputRange: [0, 100],
+    outputRange: [circumference, 0],
+  });
 
   return (
     <View style={{ width: size, height: size, alignItems: 'center', justifyContent: 'center' }}>
@@ -59,14 +187,14 @@ function ScoreRing({
           strokeWidth={strokeWidth}
           fill="none"
         />
-        <Circle
+        <AnimatedCircle
           cx={size / 2}
           cy={size / 2}
           r={radius}
           stroke="url(#scoreRingGrad)"
           strokeWidth={strokeWidth}
           strokeDasharray={`${circumference} ${circumference}`}
-          strokeDashoffset={strokeDashoffset}
+          strokeDashoffset={animatedOffset}
           strokeLinecap="round"
           fill="none"
         />
@@ -81,7 +209,7 @@ function ScoreRing({
             letterSpacing: -0.6,
           }}
         >
-          {clamped}%
+          {displayPct}%
         </Text>
         <Text style={{ fontSize: 10.5, fontWeight: '500', color: color }}>Chính xác</Text>
       </View>
@@ -100,6 +228,26 @@ export function ResultScreen({
   const insets = useSafeAreaInsets();
   const { isTablet } = useResponsive();
   const [filter, setFilter] = useState<'all' | 'wrong' | 'correct' | 'bookmarked'>('all');
+  const [displayScore, setDisplayScore] = useState(0);
+  const scoreAnim = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    scoreAnim.setValue(0);
+    const id = scoreAnim.addListener(({ value }) => {
+      setDisplayScore(Number(value.toFixed(1)));
+    });
+    Animated.timing(scoreAnim, {
+      toValue: attempt.scoreTenScale,
+      duration: 780,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: false,
+    }).start();
+
+    if (attempt.accuracyPercent >= 80) {
+      soundEffects.playCelebration();
+    }
+    return () => scoreAnim.removeListener(id);
+  }, [attempt.id, attempt.scoreTenScale, attempt.accuracyPercent]);
 
   const wrongQuestions = useMemo(() => {
     return quiz.questions.filter(q => {
@@ -160,6 +308,7 @@ export function ResultScreen({
 
   return (
     <View style={[styles.root, { backgroundColor: colors.bg, paddingTop: insets.top }]}>
+      {attempt.accuracyPercent >= 80 && <ConfettiBurst />}
       <ScrollView
         style={{ flex: 1 }}
         contentContainerStyle={[
@@ -244,7 +393,7 @@ export function ResultScreen({
                   </Text>
                   <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 6 }}>
                     <Text style={[styles.bigScore, { color: scoreColor }]}>
-                      {attempt.scoreTenScale}
+                      {displayScore.toFixed(1)}
                     </Text>
                     <Text style={{ fontSize: 14, fontWeight: '500', color: colors.textMuted }}>
                       / 10 điểm

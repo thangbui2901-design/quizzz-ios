@@ -21,6 +21,7 @@ import {
   AppSettings,
   MainTab,
   ExamSession,
+  ExamDraft,
 } from './src/types';
 import {
   resolveThemeColors,
@@ -34,6 +35,8 @@ import {
 } from './src/utils/parser';
 import { decodeQuizFromShareString, DecodedSharedQuiz } from './src/utils/shareCodec';
 import { haptics } from './src/utils/haptics';
+import { soundEffects } from './src/utils/soundEffects';
+import { syncDailyKpiReminder } from './src/utils/notifications';
 
 import { ToastBanner } from './src/components/ToastBanner';
 import { FloatingGlassDock, DockTabItem } from './src/components/FloatingGlassDock';
@@ -47,6 +50,11 @@ import {
   ThemeTransitionHandle,
   RippleOrigin,
 } from './src/components/ThemeTransitionOverlay';
+import {
+  BookOpenTransitionOverlay,
+  BookOpenTransitionHandle,
+  BookOpenLaunchPayload,
+} from './src/components/BookOpenTransitionOverlay';
 
 import { WelcomeSplashScreen } from './src/screens/WelcomeSplashScreen';
 import { OnboardingScreen } from './src/screens/OnboardingScreen';
@@ -55,14 +63,12 @@ import { SubjectDetailScreen } from './src/screens/SubjectDetailScreen';
 import { QuizBuilderScreen } from './src/screens/QuizBuilderScreen';
 import { ExamPlayerScreen } from './src/screens/ExamPlayerScreen';
 import { ResultScreen } from './src/screens/ResultScreen';
-import { FlashcardScreen } from './src/screens/FlashcardScreen';
 import { RevisionScreen } from './src/screens/RevisionScreen';
 import { HistoryScreen } from './src/screens/HistoryScreen';
 import { SettingsScreen } from './src/screens/SettingsScreen';
 
 const NAV_TABS: DockTabItem[] = [
   { id: 'exam', label: 'Tổng quan', icon: 'home-outline', activeIcon: 'home' },
-  { id: 'flashcard', label: 'Flashcard', icon: 'folder-outline', activeIcon: 'folder' },
   { id: 'revision', label: 'Ôn câu sai', icon: 'play-outline', activeIcon: 'play' },
   { id: 'history', label: 'Lịch sử', icon: 'stats-chart-outline', activeIcon: 'stats-chart' },
   { id: 'settings', label: 'Cài đặt', icon: 'ellipsis-horizontal', activeIcon: 'ellipsis-horizontal' },
@@ -74,7 +80,7 @@ function QuizNoteRoot() {
 
   const [isLoading, setIsLoading] = useState(true);
   const [showWelcomeSplash, setShowWelcomeSplash] = useState(true);
-  const homeRevealScale = useRef(new Animated.Value(0.72)).current;
+  const homeRevealScale = useRef(new Animated.Value(0.96)).current;
   const homeRevealOpacity = useRef(new Animated.Value(0)).current;
   const [subjects, setSubjects] = useState<Subject[]>([]);
   const [quizzes, setQuizzes] = useState<Quiz[]>([]);
@@ -83,9 +89,11 @@ function QuizNoteRoot() {
 
   const [activeTab, setActiveTab] = useState<MainTab>('exam');
   const [selectedSubjectId, setSelectedSubjectId] = useState<string | null>(null);
-  const [transitionDir, setTransitionDir] = useState<'up' | 'left' | 'right' | 'fade'>('fade');
+  const [transitionDir, setTransitionDir] = useState<'up' | 'left' | 'right' | 'fade' | 'zoom'>('fade');
   const [editingQuiz, setEditingQuiz] = useState<Quiz | null>(null);
   const [examSession, setExamSession] = useState<ExamSession | null>(null);
+  const [examDraft, setExamDraft] = useState<ExamDraft | null>(null);
+  const [activeDraftForResume, setActiveDraftForResume] = useState<ExamDraft | null>(null);
   const [viewingResult, setViewingResult] = useState<{
     attempt: QuizAttempt;
     quiz: Quiz;
@@ -100,6 +108,7 @@ function QuizNoteRoot() {
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const themeRippleRef = useRef<ThemeTransitionHandle>(null);
+  const bookOpenRef = useRef<BookOpenTransitionHandle>(null);
 
   const resolvedThemeId =
     settings.themeId === 'lavender-daylight' ||
@@ -121,12 +130,17 @@ function QuizNoteRoot() {
 
   const reloadAllData = async () => {
     try {
-      const data = await storageService.getAllData();
+      const [data, savedDraft] = await Promise.all([
+        storageService.getAllData(),
+        storageService.getExamDraft(),
+      ]);
       setSubjects(data.subjects);
       setQuizzes(data.quizzes);
       setAttempts(data.attempts);
       setSettings(data.settings);
+      setExamDraft(savedDraft);
       haptics.setEnabled(data.settings.hapticsEnabled);
+      soundEffects.setEnabled(data.settings.soundEnabled ?? true);
     } catch {
       showToast('Không thể tải dữ liệu lưu trữ trên máy', 'error');
     } finally {
@@ -137,6 +151,29 @@ function QuizNoteRoot() {
   useEffect(() => {
     reloadAllData();
   }, []);
+
+  // Keep daily KPI local notification synced on iOS/Android whenever settings/exams change
+  useEffect(() => {
+    if (isLoading || Platform.OS === 'web') return;
+    if (!settings.kpiReminderEnabled) return;
+    syncDailyKpiReminder({
+      enabled: true,
+      hour: settings.kpiReminderHour ?? 20,
+      minute: settings.kpiReminderMinute ?? 0,
+      subjects,
+      quizzes,
+      attempts,
+      dailyGoal: settings.dailyGoal,
+    }).catch(() => {});
+  }, [
+    isLoading,
+    settings.kpiReminderEnabled,
+    settings.kpiReminderHour,
+    settings.kpiReminderMinute,
+    settings.dailyGoal,
+    subjects,
+    quizzes,
+  ]);
 
   // Global macOS Spotlight shortcut (⌘K / Ctrl+K) on Web & iPad hardware keyboard
   useEffect(() => {
@@ -166,20 +203,20 @@ function QuizNoteRoot() {
     }
   }, [colors.bg]);
 
-  // Coordinated Warp Zoom arrival: HomeScreen rushes forward from depth as Welcome blasts past camera
+  // Smooth GPU-friendly arrival: HomeScreen glides cleanly into focus as Welcome finishes
   const triggerHomeWarpArrival = () => {
-    homeRevealScale.setValue(0.72);
+    homeRevealScale.setValue(0.96);
     homeRevealOpacity.setValue(0);
     Animated.parallel([
-      Animated.spring(homeRevealScale, {
+      Animated.timing(homeRevealScale, {
         toValue: 1,
-        speed: 13,
-        bounciness: 6,
+        duration: 320,
+        easing: Easing.out(Easing.cubic),
         useNativeDriver: true,
       }),
       Animated.timing(homeRevealOpacity, {
         toValue: 1,
-        duration: 420,
+        duration: 280,
         easing: Easing.out(Easing.cubic),
         useNativeDriver: true,
       }),
@@ -187,7 +224,7 @@ function QuizNoteRoot() {
   };
 
   const replayWelcomeSplash = () => {
-    homeRevealScale.setValue(0.72);
+    homeRevealScale.setValue(0.96);
     homeRevealOpacity.setValue(0);
     setShowWelcomeSplash(true);
   };
@@ -209,6 +246,7 @@ function QuizNoteRoot() {
     const next = { ...settings, ...patch };
     setSettings(next);
     haptics.setEnabled(next.hapticsEnabled);
+    soundEffects.setEnabled(next.soundEnabled ?? true);
     await storageService.saveSettings(next);
   };
 
@@ -254,6 +292,14 @@ function QuizNoteRoot() {
 
   const handleSaveQuiz = async (quiz: Quiz) => {
     await storageService.saveQuiz(quiz);
+    await reloadAllData();
+  };
+
+  const handleSaveQuizzesBatch = async (newQuizzes: Quiz[], deleteOriginalId?: string) => {
+    if (deleteOriginalId) {
+      await storageService.deleteQuiz(deleteOriginalId);
+    }
+    await storageService.saveQuizzesBatch(newQuizzes);
     await reloadAllData();
   };
 
@@ -339,12 +385,26 @@ function QuizNoteRoot() {
     }
 
     setViewingResult(null);
+    setActiveDraftForResume(null);
     setExamSession({
       quiz,
       mode: modeOverride ?? quiz.defaultMode,
       questions: workingQuestions,
       isCustomMix,
     });
+  };
+
+  const handleResumeExamDraft = () => {
+    if (!examDraft) return;
+    setViewingResult(null);
+    setActiveDraftForResume(examDraft);
+    setExamSession(examDraft.session);
+  };
+
+  const handleDiscardExamDraft = async () => {
+    await storageService.clearExamDraft();
+    setExamDraft(null);
+    setActiveDraftForResume(null);
   };
 
   const updateSpacedRepetitionStreaks = async (
@@ -387,6 +447,9 @@ function QuizNoteRoot() {
     if (!examSession) return;
     const finishedSession = examSession;
     await storageService.saveAttempt(attempt);
+    await storageService.clearExamDraft();
+    setExamDraft(null);
+    setActiveDraftForResume(null);
     await updateSpacedRepetitionStreaks(
       finishedSession.quiz,
       attempt,
@@ -465,7 +528,15 @@ function QuizNoteRoot() {
     if (nextTab !== 'exam') setSelectedSubjectId(null);
   };
 
-  const openSubject = (subjectId: string) => {
+  const openSubject = (subjectId: string, bookLaunch?: BookOpenLaunchPayload) => {
+    if (bookLaunch && bookOpenRef.current) {
+      bookOpenRef.current.triggerBookOpen(bookLaunch, () => {
+        setTransitionDir('zoom');
+        setActiveTab('exam');
+        setSelectedSubjectId(subjectId);
+      });
+      return;
+    }
     setTransitionDir('left');
     setActiveTab('exam');
     setSelectedSubjectId(subjectId);
@@ -501,6 +572,7 @@ function QuizNoteRoot() {
           colors={colors}
           onClose={() => setEditingQuiz(null)}
           onSaveQuiz={handleSaveQuiz}
+          onSaveQuizzesBatch={handleSaveQuizzesBatch}
           showToast={showToast}
         />
         <ToastBanner toast={toast} colors={colors} />
@@ -514,12 +586,24 @@ function QuizNoteRoot() {
         <StatusBar style={isDark ? 'light' : 'dark'} />
         <ExamPlayerScreen
           session={examSession}
+          initialDraft={activeDraftForResume}
           subject={subjects.find(s => s.id === examSession.quiz.subjectId)}
           autoNextDefault={settings.autoNextDefault}
           autoNextSeconds={settings.autoNextSeconds || 2}
           examFontSize={settings.examFontSize || 16}
           colors={colors}
-          onExit={() => setExamSession(null)}
+          onSaveDraft={draft => {
+            setExamDraft(draft);
+            storageService.saveExamDraft(draft).catch(() => {});
+          }}
+          onExit={() => {
+            setExamSession(null);
+            setActiveDraftForResume(null);
+          }}
+          onDiscardExit={() => {
+            handleDiscardExamDraft();
+            setExamSession(null);
+          }}
           onUpdateQuizMeta={async updatedQuiz => {
             if (!examSession.isCustomMix) {
               await storageService.saveQuiz(updatedQuiz);
@@ -578,6 +662,7 @@ function QuizNoteRoot() {
             onCreateQuiz={() => handleCreateQuizInSubject(selectedSubject.id)}
             onEditQuiz={qz => setEditingQuiz(qz)}
             onDuplicateQuiz={handleDuplicateQuiz}
+            onSplitQuiz={handleSaveQuizzesBatch}
             onDeleteQuiz={handleDeleteQuiz}
             onShareQuiz={qz => setSharingQuiz(qz)}
             onStartQuiz={startQuizSession}
@@ -603,12 +688,16 @@ function QuizNoteRoot() {
           quizzes={quizzes}
           attempts={attempts}
           settings={settings}
+          examDraft={examDraft}
           colors={colors}
           onSelectSubject={openSubject}
+          onResumeDraft={handleResumeExamDraft}
+          onDiscardDraft={handleDiscardExamDraft}
           onSaveSubject={handleSaveSubject}
           onDeleteSubject={handleDeleteSubject}
           onUpdateSubjectExamDate={handleUpdateSubjectExamDate}
           onStartKpiSession={startQuizSession}
+          onOpenRevision={() => switchTab('revision')}
           onOpenScanQR={() => setScanQrOpen(true)}
           onOpenSpotlight={() => setSpotlightOpen(true)}
           onToggleThemeRipple={origin =>
@@ -633,21 +722,6 @@ function QuizNoteRoot() {
         },
         origin
       );
-
-    if (activeTab === 'flashcard') {
-      return (
-        <FlashcardScreen
-          subjects={subjects}
-          quizzes={quizzes}
-          colors={colors}
-          onSaveQuiz={handleSaveQuiz}
-          onOpenSpotlight={() => setSpotlightOpen(true)}
-          onToggleThemeRipple={toggleDarkLightWithRipple}
-          onOpenScanQR={() => setScanQrOpen(true)}
-          showToast={showToast}
-        />
-      );
-    }
 
     if (activeTab === 'revision') {
       return (
@@ -749,48 +823,55 @@ function QuizNoteRoot() {
         onReplayWelcome={replayWelcomeSplash}
       />
 
-      {/* Centered Floating Settings Overlay Modal */}
-      <SettingsScreen
-        visible={settingsOpen}
-        onClose={() => setSettingsOpen(false)}
-        subjects={subjects}
-        quizzes={quizzes}
-        attempts={attempts}
-        settings={settings}
-        colors={colors}
-        onUpdateSettings={handleUpdateSettings}
-        onUpdateThemeWithRipple={handleThemeChangeWithRipple}
-        onReloadAll={reloadAllData}
-        onReopenOnboarding={() => handleUpdateSettings({ hasSeenOnboarding: false })}
-        onReplayWelcome={replayWelcomeSplash}
-        showToast={showToast}
-      />
+      {/* Lazy-Mounted Heavy Modals (Zero cold-start RAM or background re-renders when closed) */}
+      {settingsOpen && (
+        <SettingsScreen
+          visible={settingsOpen}
+          onClose={() => setSettingsOpen(false)}
+          subjects={subjects}
+          quizzes={quizzes}
+          attempts={attempts}
+          settings={settings}
+          colors={colors}
+          onUpdateSettings={handleUpdateSettings}
+          onUpdateThemeWithRipple={handleThemeChangeWithRipple}
+          onReloadAll={reloadAllData}
+          onReopenOnboarding={() => handleUpdateSettings({ hasSeenOnboarding: false })}
+          onReplayWelcome={replayWelcomeSplash}
+          showToast={showToast}
+        />
+      )}
 
-      {/* Modals */}
-      <ShareQuizQRModal
-        visible={Boolean(sharingQuiz)}
-        quiz={sharingQuiz}
-        subject={subjects.find(s => s.id === sharingQuiz?.subjectId)}
-        colors={colors}
-        onClose={() => setSharingQuiz(null)}
-        showToast={showToast}
-      />
+      {Boolean(sharingQuiz) && (
+        <ShareQuizQRModal
+          visible={Boolean(sharingQuiz)}
+          quiz={sharingQuiz}
+          subject={subjects.find(s => s.id === sharingQuiz?.subjectId)}
+          colors={colors}
+          onClose={() => setSharingQuiz(null)}
+          showToast={showToast}
+        />
+      )}
 
-      <ScanQRModal
-        visible={scanQrOpen}
-        colors={colors}
-        onClose={() => setScanQrOpen(false)}
-        onDecodedQuiz={decoded => setIncomingSharedQuiz(decoded)}
-        showToast={showToast}
-      />
+      {scanQrOpen && (
+        <ScanQRModal
+          visible={scanQrOpen}
+          colors={colors}
+          onClose={() => setScanQrOpen(false)}
+          onDecodedQuiz={decoded => setIncomingSharedQuiz(decoded)}
+          showToast={showToast}
+        />
+      )}
 
-      <ReceiveSharedQuizModal
-        sharedData={incomingSharedQuiz}
-        subjects={subjects}
-        colors={colors}
-        onConfirmImport={handleConfirmImportSharedQuiz}
-        onDismiss={() => setIncomingSharedQuiz(null)}
-      />
+      {Boolean(incomingSharedQuiz) && (
+        <ReceiveSharedQuizModal
+          sharedData={incomingSharedQuiz}
+          subjects={subjects}
+          colors={colors}
+          onConfirmImport={handleConfirmImportSharedQuiz}
+          onDismiss={() => setIncomingSharedQuiz(null)}
+        />
+      )}
 
       <ToastBanner toast={toast} colors={colors} />
       </Animated.View>
@@ -803,7 +884,10 @@ function QuizNoteRoot() {
         />
       )}
 
-      {/* Telegram-style Circular Expanding Theme Ripple Overlay */}
+      {/* 3D Book-Open Hero Zoom Transition Overlay */}
+      <BookOpenTransitionOverlay ref={bookOpenRef} />
+
+      {/* Apple Celestial Silk Veil Theme Transition Overlay */}
       <ThemeTransitionOverlay ref={themeRippleRef} />
     </View>
   );

@@ -14,8 +14,9 @@ import {
   ViewStyle,
 } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
+import * as DocumentPicker from 'expo-document-picker';
 import { BlurView } from 'expo-blur';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   Quiz,
@@ -28,6 +29,7 @@ import {
 } from '../types';
 import {
   AppColors,
+  MODAL_SUPPORTED_ORIENTATIONS,
   QUICK_TAGS,
   TYPO,
   hexToRgba,
@@ -44,6 +46,7 @@ import { MathText } from '../components/MathText';
 import { SlideOcrScanner } from '../components/SlideOcrScannerModal';
 import { SpotlightCard, HoverPillButton } from '../components/LuxuryPrimitives';
 import { haptics } from '../utils/haptics';
+import { extractTextFromDocument } from '../utils/documentExtractor';
 
 interface QuizBuilderScreenProps {
   quiz: Quiz;
@@ -51,6 +54,7 @@ interface QuizBuilderScreenProps {
   colors: AppColors;
   onClose: () => void;
   onSaveQuiz: (quiz: Quiz) => Promise<void>;
+  onSaveQuizzesBatch?: (quizzes: Quiz[], deleteOriginalId?: string) => Promise<void>;
   showToast: (msg: string, type?: 'success' | 'error') => void;
 }
 
@@ -79,6 +83,7 @@ export function QuizBuilderScreen({
   colors,
   onClose,
   onSaveQuiz,
+  onSaveQuizzesBatch,
   showToast,
 }: QuizBuilderScreenProps) {
   const insets = useSafeAreaInsets();
@@ -134,6 +139,8 @@ export function QuizBuilderScreen({
   const [importTab, setImportTab] = useState<'text' | 'ocr'>('text');
   const [rawImportText, setRawImportText] = useState('');
   const [rawAnswerKey, setRawAnswerKey] = useState('');
+  const [isExtractingDoc, setIsExtractingDoc] = useState(false);
+  const [autoSplitChunk, setAutoSplitChunk] = useState<number | null>(null);
 
   const [keyModalOpen, setKeyModalOpen] = useState(false);
   const [standaloneKey, setStandaloneKey] = useState('');
@@ -331,7 +338,51 @@ export function QuizBuilderScreen({
     haptics.playCorrect();
   };
 
-  const handleExecuteSmartImport = () => {
+  const handlePickDocumentFile = async () => {
+    try {
+      const res = await DocumentPicker.getDocumentAsync({
+        type: [
+          'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+          'application/pdf',
+          'text/plain',
+        ],
+        copyToCacheDirectory: true,
+      });
+      if (res.canceled || !res.assets[0]) return;
+      const asset = res.assets[0];
+      setIsExtractingDoc(true);
+      const result = await extractTextFromDocument(asset.uri, asset.name, asset.mimeType);
+      setIsExtractingDoc(false);
+
+      if (result.warning) {
+        showToast(result.warning, 'error');
+        return;
+      }
+      if (!result.text.trim()) {
+        showToast('Không đọc được nội dung chữ trong file này', 'error');
+        return;
+      }
+
+      setRawImportText(prev => (prev.trim() ? `${prev}\n\n${result.text}` : result.text));
+      const cleanName = asset.name.replace(/\.(docx|pdf|txt)$/i, '').trim();
+      if (cleanName && title.startsWith('Bộ đề mới')) {
+        setTitle(cleanName);
+        markDirty();
+      }
+      const detected = parseSmartQuestions(result.text, activeGroupId || groups[0]?.id).length;
+      haptics.playCorrect();
+      showToast(
+        detected > 0
+          ? `Đã trích xuất ${detected} câu hỏi từ "${asset.name}"!`
+          : `Đã đọc văn bản từ "${asset.name}" — kiểm tra lại định dạng trước khi nhập`
+      );
+    } catch {
+      setIsExtractingDoc(false);
+      showToast('Không thể đọc file Word / PDF này', 'error');
+    }
+  };
+
+  const handleExecuteSmartImport = async () => {
     const parsed = parseSmartQuestions(rawImportText, activeGroupId || groups[0]?.id);
     if (parsed.length === 0) {
       showToast(
@@ -350,6 +401,46 @@ export function QuizBuilderScreen({
       });
     }
 
+    // Auto-split into multiple quizzes if requested for long exam banks
+    if (autoSplitChunk && parsed.length > autoSplitChunk && onSaveQuizzesBatch) {
+      const baseTitle = title.trim() || subject?.name || 'Bộ đề ôn tập';
+      const totalParts = Math.ceil(parsed.length / autoSplitChunk);
+      const now = Date.now();
+      const splitQuizzes: Quiz[] = [];
+
+      for (let i = 0; i < totalParts; i++) {
+        const start = i * autoSplitChunk;
+        const slice = parsed.slice(start, start + autoSplitChunk);
+        const end = start + slice.length;
+        splitQuizzes.push({
+          id: generateId(),
+          subjectId: quiz.subjectId,
+          title: `${baseTitle} — Phần ${i + 1}/${totalParts} (Câu ${start + 1}–${end})`,
+          description: description.trim(),
+          timeLimitMinutes: Math.max(10, Math.ceil(slice.length * 0.8)),
+          defaultMode,
+          shuffleQuestions,
+          shuffleOptions,
+          passages,
+          groups,
+          vocabularies: i === 0 ? vocabularies : [],
+          questions: slice,
+          createdAt: now + i,
+          updatedAt: now + i,
+        });
+      }
+
+      await onSaveQuizzesBatch(splitQuizzes);
+      setRawImportText('');
+      setRawAnswerKey('');
+      setAutoSplitChunk(null);
+      setImportModalOpen(false);
+      haptics.playCorrect();
+      showToast(`Đã tự động tách thành ${totalParts} bộ đề (${parsed.length} câu)!`);
+      onClose();
+      return;
+    }
+
     markDirty();
     const shouldReplaceEmpty = questions.length === 1 && !questions[0].content.trim();
     const merged = shouldReplaceEmpty ? parsed : [...questions, ...parsed];
@@ -357,6 +448,7 @@ export function QuizBuilderScreen({
     setActiveQuestionId(parsed[0].id);
     setRawImportText('');
     setRawAnswerKey('');
+    setAutoSplitChunk(null);
     setImportModalOpen(false);
     haptics.playCorrect();
     showToast(`Đã nhập thành công ${parsed.length} câu hỏi!`);
@@ -452,7 +544,6 @@ export function QuizBuilderScreen({
     { id: 3, label: 'Câu hỏi', badge: questions.length },
     { id: 1, label: 'Cài đặt đề' },
     { id: 2, label: 'Đoạn văn', badge: passages.length > 0 ? passages.length : undefined },
-    { id: 4, label: 'Từ vựng', badge: vocabularies.length > 0 ? vocabularies.length : undefined },
   ];
 
   const renderTopTabs = () => (
@@ -1754,6 +1845,7 @@ export function QuizBuilderScreen({
         visible={importModalOpen}
         transparent
         animationType="fade"
+        supportedOrientations={MODAL_SUPPORTED_ORIENTATIONS}
         onRequestClose={() => setImportModalOpen(false)}
       >
         <View style={[styles.modalOverlay, { backgroundColor: modalBackdropColor }, webModalBlur]}>
@@ -1851,6 +1943,32 @@ export function QuizBuilderScreen({
             <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ gap: 12 }}>
               {importTab === 'text' ? (
                 <>
+                  {/* Direct Word (.docx) / PDF / TXT Upload Pill */}
+                  <HoverPillButton
+                    colors={colors}
+                    variant="subtle"
+                    onPress={() => {
+                      if (!isExtractingDoc) handlePickDocumentFile();
+                    }}
+                    contentStyle={{
+                      height: 44,
+                      gap: 8,
+                      paddingHorizontal: 16,
+                      backgroundColor: colors.primarySoft,
+                    }}
+                  >
+                    <Ionicons
+                      name={isExtractingDoc ? 'hourglass-outline' : 'document-attach-outline'}
+                      size={17}
+                      color={colors.primary}
+                    />
+                    <Text style={{ fontSize: 13.5, fontWeight: '600', color: colors.primary }}>
+                      {isExtractingDoc
+                        ? 'Đang trích xuất nội dung file...'
+                        : 'Tải lên file Word (.docx), PDF hoặc TXT'}
+                    </Text>
+                  </HoverPillButton>
+
                   <TextInput
                     value={rawImportText}
                     onChangeText={setRawImportText}
@@ -1860,7 +1978,7 @@ export function QuizBuilderScreen({
                     style={[
                       styles.input,
                       {
-                        minHeight: 190,
+                        minHeight: 168,
                         textAlignVertical: 'top',
                         backgroundColor: colors.cardAlt,
                         color: colors.text,
@@ -1880,6 +1998,64 @@ export function QuizBuilderScreen({
                       WEB_INPUT_CLEAN,
                     ]}
                   />
+
+                  {/* Smart Auto-Split Option for Long Exam Banks (> 40 questions) */}
+                  {previewImportCount > 40 && onSaveQuizzesBatch && (
+                    <View
+                      style={{
+                        backgroundColor: colors.cardAlt,
+                        borderRadius: 16,
+                        padding: 12,
+                        gap: 8,
+                      }}
+                    >
+                      <View style={styles.spaceBetween}>
+                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                          <Ionicons name="cut-outline" size={14} color={colors.primary} />
+                          <Text style={{ fontSize: 12.5, fontWeight: '600', color: colors.text }}>
+                            Tách nhanh đề dài ({previewImportCount} câu)
+                          </Text>
+                        </View>
+                        {autoSplitChunk && (
+                          <Text style={{ fontSize: 11.5, fontWeight: '600', color: colors.primary }}>
+                            {Math.ceil(previewImportCount / autoSplitChunk)} phần
+                          </Text>
+                        )}
+                      </View>
+                      <View style={{ flexDirection: 'row', gap: 6 }}>
+                        {[
+                          { label: 'Gộp 1 đề', val: null },
+                          { label: '30 câu/phần', val: 30 },
+                          { label: '50 câu/phần', val: 50 },
+                          { label: '100 câu/phần', val: 100 },
+                        ].map(opt => {
+                          const active = autoSplitChunk === opt.val;
+                          return (
+                            <HoverPillButton
+                              key={opt.label}
+                              colors={colors}
+                              variant={active ? 'primary' : 'subtle'}
+                              onPress={() => setAutoSplitChunk(opt.val)}
+                              style={{ flex: 1 }}
+                              contentStyle={{ height: 32 }}
+                            >
+                              <Text
+                                style={{
+                                  fontSize: 11.5,
+                                  fontWeight: '600',
+                                  color: active ? '#FFFFFF' : colors.textSecondary,
+                                }}
+                                numberOfLines={1}
+                              >
+                                {opt.label}
+                              </Text>
+                            </HoverPillButton>
+                          );
+                        })}
+                      </View>
+                    </View>
+                  )}
+
                   <HoverPillButton
                     colors={colors}
                     variant="primary"
@@ -1896,7 +2072,9 @@ export function QuizBuilderScreen({
                     />
                     <Text style={{ color: '#FFFFFF', fontSize: 14, fontWeight: '600' }}>
                       {previewImportCount > 0
-                        ? `Nhập ngay ${previewImportCount} câu hỏi đã nhận diện`
+                        ? autoSplitChunk && previewImportCount > autoSplitChunk
+                          ? `Nhập & tách thành ${Math.ceil(previewImportCount / autoSplitChunk)} phần (${previewImportCount} câu)`
+                          : `Nhập ngay ${previewImportCount} câu hỏi đã nhận diện`
                         : 'Phân tích & Thêm câu hỏi'}
                     </Text>
                   </HoverPillButton>
@@ -1921,6 +2099,7 @@ export function QuizBuilderScreen({
         visible={keyModalOpen}
         transparent
         animationType="fade"
+        supportedOrientations={MODAL_SUPPORTED_ORIENTATIONS}
         onRequestClose={() => setKeyModalOpen(false)}
       >
         <View style={[styles.modalOverlay, { backgroundColor: modalBackdropColor }, webModalBlur]}>
@@ -1990,6 +2169,7 @@ export function QuizBuilderScreen({
         visible={groupModalOpen}
         transparent
         animationType="fade"
+        supportedOrientations={MODAL_SUPPORTED_ORIENTATIONS}
         onRequestClose={() => setGroupModalOpen(false)}
       >
         <View style={[styles.modalOverlay, { backgroundColor: modalBackdropColor }, webModalBlur]}>
@@ -2050,6 +2230,7 @@ export function QuizBuilderScreen({
         visible={exitConfirmOpen}
         transparent
         animationType="fade"
+        supportedOrientations={MODAL_SUPPORTED_ORIENTATIONS}
         onRequestClose={() => setExitConfirmOpen(false)}
       >
         <View style={[styles.modalOverlay, { backgroundColor: modalBackdropColor }, webModalBlur]}>

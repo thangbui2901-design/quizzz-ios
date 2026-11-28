@@ -119,19 +119,33 @@ export interface AppSettings {
   examFontSize: number; // 14..22
   autoNextSeconds: 1 | 2 | 3;
   hapticsEnabled: boolean;
+  soundEnabled?: boolean;
   autoNextDefault: boolean;
   displayName: string;
   roleLabel: string;
   avatarId: string;
   hasSeenOnboarding: boolean;
   favoriteSubjectIds: string[];
+  kpiReminderEnabled?: boolean;
+  kpiReminderHour?: number;
+  kpiReminderMinute?: number;
 }
 
-export type MainTab = 'exam' | 'flashcard' | 'revision' | 'history' | 'settings';
+export type MainTab = 'exam' | 'revision' | 'history' | 'settings';
 
 export interface ExamSession {
   quiz: Quiz;
   mode: 'practice' | 'exam';
   questions: Question[];
   isCustomMix?: boolean;
+}
+
+export interface ExamDraft {
+  session: ExamSession;
+  currentIndex: number;
+  answers: Record<string, string | null>;
+  lockedPractice: Record<string, boolean>;
+  remainingSeconds: number;
+  elapsedSeconds: number;
+  savedAt: number;
 }

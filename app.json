@@ -59,7 +59,14 @@
       ],
       "expo-document-picker",
       "expo-status-bar",
-      "expo-sharing"
+      "expo-sharing",
+      "expo-notifications",
+      [
+        "expo-audio",
+        {
+          "microphonePermission": false
+        }
+      ]
     ]
   }
 }

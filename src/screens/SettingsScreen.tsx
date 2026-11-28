@@ -18,13 +18,14 @@ import { BlurView } from 'expo-blur';
 import { File, Paths } from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
 import * as DocumentPicker from 'expo-document-picker';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { Subject, Quiz, QuizAttempt, BackupData, AppSettings } from '../types';
 import {
   AppColors,
   AVATAR_PRESETS,
   THEME_PRESETS,
   ACCENT_SWATCHES,
+  MODAL_SUPPORTED_ORIENTATIONS,
   TYPO,
   hexToRgba,
   softShadow,
@@ -32,8 +33,17 @@ import {
 } from '../theme/theme';
 import { BouncePressable, ScreenTransition } from '../components/AnimatedPrimitives';
 import { HoverPillButton } from '../components/LuxuryPrimitives';
+import {
+  ThemeTransitionOverlay,
+  ThemeTransitionHandle,
+} from '../components/ThemeTransitionOverlay';
 import { storageService } from '../storage/storage';
 import { haptics } from '../utils/haptics';
+import {
+  requestKpiNotificationPermission,
+  sendTestKpiNotification,
+  syncDailyKpiReminder,
+} from '../utils/notifications';
 
 interface SettingsModalProps {
   visible: boolean;
@@ -184,38 +194,46 @@ export function SettingsScreen({
   onReplayWelcome,
   showToast,
 }: SettingsModalProps) {
-  const { isTablet } = useResponsive();
+  const { isTablet, height } = useResponsive();
+  const isCompactLandscape = isTablet && height < 520;
   const [activeSection, setActiveSection] = useState<SettingsSection>('appearance');
   const [mobilePage, setMobilePage] = useState<SettingsSection | null>(null);
   const [mobileNavDir, setMobileNavDir] = useState<'left' | 'right'>('left');
   const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
 
-  const modalScale = useRef(new Animated.Value(0.95)).current;
-  const modalSlideY = useRef(new Animated.Value(36)).current;
+  const modalScale = useRef(new Animated.Value(1)).current;
+  const modalSlideY = useRef(new Animated.Value(0)).current;
   const modalOpacity = useRef(new Animated.Value(0)).current;
+  const localThemeTransitionRef = useRef<ThemeTransitionHandle>(null);
 
   useEffect(() => {
     if (visible) {
       setMobilePage(null);
-      modalScale.setValue(0.95);
-      modalSlideY.setValue(36);
+      modalScale.setValue(isTablet ? 0.96 : 1);
+      modalSlideY.setValue(isTablet ? 0 : 32);
       modalOpacity.setValue(0);
       Animated.parallel([
-        Animated.spring(isTablet ? modalScale : modalSlideY, {
-          toValue: isTablet ? 1 : 0,
-          speed: 20,
+        Animated.spring(modalScale, {
+          toValue: 1,
+          speed: 22,
+          bounciness: 4,
+          useNativeDriver: true,
+        }),
+        Animated.spring(modalSlideY, {
+          toValue: 0,
+          speed: 22,
           bounciness: 4,
           useNativeDriver: true,
         }),
         Animated.timing(modalOpacity, {
           toValue: 1,
-          duration: 200,
+          duration: 180,
           easing: Easing.out(Easing.cubic),
           useNativeDriver: true,
         }),
       ]).start();
     }
-  }, [visible, isTablet]);
+  }, [visible]);
 
   const openMobileSection = (sec: SettingsSection) => {
     haptics.playSelect();
@@ -259,6 +277,16 @@ export function SettingsScreen({
       themeId,
       theme: isDarkPreset ? 'dark' : 'light',
     };
+    if (Platform.OS !== 'web' && localThemeTransitionRef.current) {
+      localThemeTransitionRef.current.triggerThemeChange(
+        isDarkPreset ? '#05060C' : '#F4F5FA',
+        () => {
+          onUpdateSettings(patch);
+        },
+        { ...origin, showEmblem: true }
+      );
+      return;
+    }
     if (onUpdateThemeWithRipple) {
       onUpdateThemeWithRipple(patch, origin);
     } else {
@@ -271,6 +299,16 @@ export function SettingsScreen({
     origin?: { x?: number; y?: number }
   ) => {
     haptics.playSelect();
+    if (Platform.OS !== 'web' && localThemeTransitionRef.current) {
+      localThemeTransitionRef.current.triggerThemeChange(
+        colors.bg,
+        () => {
+          onUpdateSettings({ accentColor: hex });
+        },
+        { ...origin, showEmblem: false }
+      );
+      return;
+    }
     if (onUpdateThemeWithRipple) {
       onUpdateThemeWithRipple({ accentColor: hex }, origin);
     } else {
@@ -692,6 +730,152 @@ export function SettingsScreen({
                 inactiveColor={colors.isDark ? 'rgba(255,255,255,0.16)' : 'rgba(15,23,42,0.14)'}
               />
             </View>
+
+            <View style={[styles.iosInsetDivider, { backgroundColor: colors.separator }]} />
+
+            <View style={styles.iosRow}>
+              <Text style={[styles.iosRowLabel, { color: colors.text }]}>Âm thanh đúng / sai</Text>
+              <IosToggleSwitch
+                value={settings.soundEnabled ?? true}
+                onValueChange={v => onUpdateSettings({ soundEnabled: v })}
+                activeColor={colors.success}
+                inactiveColor={colors.isDark ? 'rgba(255,255,255,0.16)' : 'rgba(15,23,42,0.14)'}
+              />
+            </View>
+          </View>
+        </View>
+
+        {/* Daily KPI Local Notification Reminder (iOS / iPadOS) */}
+        <View style={styles.iosSection}>
+          <Text style={[styles.iosSectionHeader, { color: colors.textMuted }]}>
+            NHẮC ÔN KPI HÀNG NGÀY (IOS)
+          </Text>
+          <View style={[styles.iosGroupCard, { backgroundColor: colors.card }]}>
+            <View style={styles.iosRow}>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.iosRowLabel, { color: colors.text }]}>
+                  Thông báo nhắc học mỗi ngày
+                </Text>
+              </View>
+              <IosToggleSwitch
+                value={Boolean(settings.kpiReminderEnabled)}
+                onValueChange={async v => {
+                  const hour = settings.kpiReminderHour ?? 20;
+                  const minute = settings.kpiReminderMinute ?? 0;
+                  if (v && Platform.OS !== 'web') {
+                    const ok = await requestKpiNotificationPermission();
+                    if (!ok) {
+                      showToast('Vui lòng cấp quyền Thông báo cho Quizzz trong Cài đặt iOS', 'error');
+                      return;
+                    }
+                  }
+                  await onUpdateSettings({
+                    kpiReminderEnabled: v,
+                    kpiReminderHour: hour,
+                    kpiReminderMinute: minute,
+                  });
+                  if (Platform.OS === 'web') {
+                    showToast(
+                      v
+                        ? `Đã lưu giờ nhắc ${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')} (hoạt động tự động trên app iOS)`
+                        : 'Đã tắt nhắc ôn KPI hàng ngày'
+                    );
+                  } else {
+                    await syncDailyKpiReminder({
+                      enabled: v,
+                      hour,
+                      minute,
+                      subjects,
+                      quizzes,
+                      attempts,
+                      dailyGoal: settings.dailyGoal,
+                    });
+                    showToast(
+                      v
+                        ? `Đã đặt lịch nhắc KPI lúc ${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')} mỗi ngày`
+                        : 'Đã tắt nhắc ôn KPI hàng ngày'
+                    );
+                  }
+                }}
+                activeColor={colors.primary}
+                inactiveColor={colors.isDark ? 'rgba(255,255,255,0.16)' : 'rgba(15,23,42,0.14)'}
+              />
+            </View>
+
+            {settings.kpiReminderEnabled && (
+              <>
+                <View style={[styles.iosInsetDivider, { backgroundColor: colors.separator }]} />
+                <View style={styles.iosRow}>
+                  <Text style={[styles.iosRowLabel, { color: colors.text }]}>Giờ nhắc ôn</Text>
+                  <View style={[styles.iosStepper, { backgroundColor: colors.cardAlt }]}>
+                    <BouncePressable
+                      onPress={() => {
+                        const totalMin =
+                          ((settings.kpiReminderHour ?? 20) * 60 +
+                            (settings.kpiReminderMinute ?? 0) -
+                            30 +
+                            1440) %
+                          1440;
+                        onUpdateSettings({
+                          kpiReminderHour: Math.floor(totalMin / 60),
+                          kpiReminderMinute: totalMin % 60,
+                        });
+                      }}
+                      contentStyle={styles.iosStepBtn}
+                    >
+                      <Ionicons name="remove" size={15} color={colors.text} />
+                    </BouncePressable>
+                    <Text style={[styles.iosStepVal, { color: colors.text, minWidth: 54 }]}>
+                      {String(settings.kpiReminderHour ?? 20).padStart(2, '0')}:
+                      {String(settings.kpiReminderMinute ?? 0).padStart(2, '0')}
+                    </Text>
+                    <BouncePressable
+                      onPress={() => {
+                        const totalMin =
+                          ((settings.kpiReminderHour ?? 20) * 60 +
+                            (settings.kpiReminderMinute ?? 0) +
+                            30) %
+                          1440;
+                        onUpdateSettings({
+                          kpiReminderHour: Math.floor(totalMin / 60),
+                          kpiReminderMinute: totalMin % 60,
+                        });
+                      }}
+                      contentStyle={styles.iosStepBtn}
+                    >
+                      <Ionicons name="add" size={15} color={colors.text} />
+                    </BouncePressable>
+                  </View>
+                </View>
+
+                {Platform.OS !== 'web' && (
+                  <>
+                    <View style={[styles.iosInsetDivider, { backgroundColor: colors.separator }]} />
+                    <Pressable
+                      onPress={async () => {
+                        const ok = await sendTestKpiNotification(
+                          subjects,
+                          quizzes,
+                          settings.dailyGoal
+                        );
+                        showToast(
+                          ok
+                            ? 'Sẽ gửi thông báo thử sau 2 giây!'
+                            : 'Chưa có quyền gửi thông báo trên máy',
+                          ok ? 'success' : 'error'
+                        );
+                      }}
+                      style={({ pressed }) => [styles.iosRow, pressed && { opacity: 0.7 }]}
+                    >
+                      <Text style={[styles.iosRowLabel, { color: colors.primary, fontWeight: '500' }]}>
+                        Gửi thông báo thử ngay
+                      </Text>
+                      <Ionicons name="notifications-outline" size={16} color={colors.primary} />
+                    </Pressable>
+                  </>
+                )}
+              </>
+            )}
           </View>
         </View>
       </View>
@@ -880,12 +1064,14 @@ export function SettingsScreen({
       visible={visible}
       transparent
       animationType="none"
+      supportedOrientations={MODAL_SUPPORTED_ORIENTATIONS}
       onRequestClose={onClose}
     >
       <View
         style={[
           styles.backdrop,
           !isTablet && styles.mobileBackdrop,
+          isCompactLandscape && { padding: 10 },
           {
             backgroundColor:
               Platform.OS === 'web'
@@ -914,14 +1100,14 @@ export function SettingsScreen({
                 ? 'rgba(255, 255, 255, 0.10)'
                 : 'rgba(15, 23, 42, 0.08)',
               opacity: modalOpacity,
+              transform: [{ translateY: modalSlideY }, { scale: modalScale }],
               ...(isTablet
                 ? {
-                    width: '90%',
+                    width: isCompactLandscape ? '94%' : '90%',
                     maxWidth: 880,
-                    height: '82%',
+                    height: isCompactLandscape ? '92%' : '82%',
                     maxHeight: 640,
                     flexDirection: 'row',
-                    transform: [{ scale: modalScale }],
                   }
                 : {
                     width: '100%',
@@ -929,15 +1115,25 @@ export function SettingsScreen({
                     height: '90%',
                     flexDirection: 'column',
                     borderBottomWidth: 0,
-                    transform: [{ translateY: modalSlideY }],
                   }),
             },
             softShadow(colors.isDark, 'lg'),
           ]}
         >
-          {/* iPadOS Left Sidebar */}
+          {/* iPadOS / Landscape Left Sidebar */}
           {isTablet ? (
-            <View style={[styles.iosSidebar, { backgroundColor: colors.sidebarBg }]}>
+            <ScrollView
+              style={[
+                styles.iosSidebar,
+                isCompactLandscape && { width: 224 },
+                { backgroundColor: colors.sidebarBg },
+              ]}
+              contentContainerStyle={[
+                styles.iosSidebarContent,
+                isCompactLandscape && { paddingTop: 14, paddingBottom: 14, gap: 10 },
+              ]}
+              showsVerticalScrollIndicator={false}
+            >
               <Text style={[styles.iosSidebarTitle, { color: colors.text }]}>Cài đặt</Text>
 
               {/* Apple ID-Style Profile Banner Card */}
@@ -1048,7 +1244,7 @@ export function SettingsScreen({
               <Text style={{ fontSize: 11.5, color: colors.textMuted, paddingHorizontal: 6 }}>
                 Quizzz v2.0 · Tự động lưu
               </Text>
-            </View>
+            </ScrollView>
           ) : (
             /* Authentic iPhone iOS Settings Top Chrome (Grabber + Nav Bar) */
             <View
@@ -1432,6 +1628,8 @@ export function SettingsScreen({
             </View>
           </View>
         )}
+
+        {Platform.OS !== 'web' && <ThemeTransitionOverlay ref={localThemeTransitionRef} />}
       </View>
     </Modal>
   );
@@ -1547,6 +1745,11 @@ const styles = StyleSheet.create({
   // iPadOS Left Sidebar
   iosSidebar: {
     width: 264,
+    flexGrow: 0,
+    flexShrink: 0,
+  },
+  iosSidebarContent: {
+    flexGrow: 1,
     paddingHorizontal: 14,
     paddingTop: 22,
     paddingBottom: 16,

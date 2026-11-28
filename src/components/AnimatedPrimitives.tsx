@@ -1,8 +1,11 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
+  View,
+  Text,
   Animated,
   Easing,
   Pressable,
+  Platform,
   StyleProp,
   ViewStyle,
 } from 'react-native';
@@ -107,7 +110,10 @@ export function BouncePressable({
 }
 
 /**
- * Smooth screen transition wrapper (fade + subtle slide + scale) triggered whenever `transitionKey` changes.
+ * Smooth iOS-inspired directional & depth screen transition wrapper.
+ * - 'left'/'right': Crisp horizontal slide with subtle depth scale (iOS Push/Pop & Dock switch)
+ * - 'up': Sheet Zoom-Up lift for focus workspaces (ExamPlayer, QuizBuilder, Result)
+ * - 'fade': Clean subtle dissolve
  */
 export function ScreenTransition({
   transitionKey,
@@ -116,45 +122,76 @@ export function ScreenTransition({
   style,
 }: {
   transitionKey: string | number;
-  direction?: 'up' | 'left' | 'right' | 'fade';
+  direction?: 'up' | 'left' | 'right' | 'fade' | 'zoom';
   children: React.ReactNode;
   style?: StyleProp<ViewStyle>;
 }) {
-  const opacity = useRef(new Animated.Value(0)).current;
-  const translate = useRef(new Animated.Value(16)).current;
-  const scale = useRef(new Animated.Value(0.985)).current;
+  const opacity = useRef(new Animated.Value(1)).current;
+  const translateX = useRef(new Animated.Value(0)).current;
+  const translateY = useRef(new Animated.Value(0)).current;
+  const scale = useRef(new Animated.Value(1)).current;
+  const activeAnimRef = useRef<Animated.CompositeAnimation | null>(null);
+  const lastKeyRef = useRef<string | number | null>(null);
 
   useEffect(() => {
-    const startOffset =
-      direction === 'left' ? 28 : direction === 'right' ? -28 : direction === 'up' ? 16 : 0;
+    // Only animate when transitionKey actually changes (prevents stale JS value re-flush on parent re-renders)
+    if (lastKeyRef.current === transitionKey) return;
+    lastKeyRef.current = transitionKey;
+
+    activeAnimRef.current?.stop();
+
+    const startX = direction === 'left' ? 24 : direction === 'right' ? -24 : 0;
+    const startY = direction === 'up' ? 22 : direction === 'zoom' ? 8 : 0;
+    const startScale =
+      direction === 'zoom'
+        ? 0.94
+        : direction === 'up'
+        ? 0.97
+        : direction === 'fade'
+        ? 0.988
+        : 0.985;
 
     opacity.setValue(0);
-    translate.setValue(startOffset);
-    scale.setValue(0.985);
+    translateX.setValue(startX);
+    translateY.setValue(startY);
+    scale.setValue(startScale);
 
-    Animated.parallel([
+    const dur = direction === 'zoom' ? 260 : direction === 'up' ? 230 : 200;
+    const anim = Animated.parallel([
       Animated.timing(opacity, {
         toValue: 1,
-        duration: 240,
+        duration: dur,
         easing: Easing.out(Easing.cubic),
         useNativeDriver: true,
       }),
-      Animated.spring(translate, {
+      Animated.timing(translateX, {
         toValue: 0,
-        speed: 22,
-        bounciness: 5,
+        duration: dur,
+        easing: Easing.out(Easing.cubic),
         useNativeDriver: true,
       }),
-      Animated.spring(scale, {
+      Animated.timing(translateY, {
+        toValue: 0,
+        duration: dur,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }),
+      Animated.timing(scale, {
         toValue: 1,
-        speed: 22,
-        bounciness: 4,
+        duration: dur,
+        easing: Easing.out(Easing.cubic),
         useNativeDriver: true,
       }),
-    ]).start();
-  }, [transitionKey, direction]);
+    ]);
 
-  const isHorizontal = direction === 'left' || direction === 'right';
+    activeAnimRef.current = anim;
+    anim.start(() => {
+      translateX.setValue(0);
+      translateY.setValue(0);
+      scale.setValue(1);
+      opacity.setValue(1);
+    });
+  }, [transitionKey]);
 
   return (
     <Animated.View
@@ -163,10 +200,7 @@ export function ScreenTransition({
         style,
         {
           opacity,
-          transform: [
-            isHorizontal ? { translateX: translate } : { translateY: translate },
-            { scale },
-          ],
+          transform: [{ translateX }, { translateY }, { scale }],
         },
       ]}
     >
@@ -265,7 +299,7 @@ export function FloatingBob({
 }
 
 /**
- * Animated smooth progress bar.
+ * Animated smooth progress bar with a subtle liquid sheen glint when filled.
  */
 export function AnimatedProgressBar({
   percent,
@@ -280,15 +314,39 @@ export function AnimatedProgressBar({
 }) {
   const clamped = Math.max(0, Math.min(100, percent));
   const widthAnim = useRef(new Animated.Value(clamped)).current;
+  const sheenAnim = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
     Animated.timing(widthAnim, {
       toValue: clamped,
-      duration: 420,
+      duration: 460,
       easing: Easing.out(Easing.cubic),
       useNativeDriver: false,
     }).start();
   }, [clamped]);
+
+  useEffect(() => {
+    if (clamped <= 0) return;
+    sheenAnim.setValue(0);
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.delay(2400),
+        Animated.timing(sheenAnim, {
+          toValue: 1,
+          duration: 850,
+          easing: Easing.inOut(Easing.cubic),
+          useNativeDriver: true,
+        }),
+        Animated.timing(sheenAnim, {
+          toValue: 0,
+          duration: 0,
+          useNativeDriver: true,
+        }),
+      ])
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [clamped > 0]);
 
   const widthInterpolated = widthAnim.interpolate({
     inputRange: [0, 100],
@@ -311,8 +369,168 @@ export function AnimatedProgressBar({
           borderRadius: 999,
           backgroundColor: fillColor,
           width: widthInterpolated,
+          overflow: 'hidden',
         }}
-      />
+      >
+        {clamped > 4 && (
+          <Animated.View
+            pointerEvents="none"
+            style={{
+              position: 'absolute',
+              top: 0,
+              bottom: 0,
+              width: 44,
+              backgroundColor: 'rgba(255, 255, 255, 0.34)',
+              opacity: sheenAnim.interpolate({
+                inputRange: [0, 0.15, 0.85, 1],
+                outputRange: [0, 0.9, 0.9, 0],
+              }),
+              transform: [
+                {
+                  translateX: sheenAnim.interpolate({
+                    inputRange: [0, 1],
+                    outputRange: [-52, 340],
+                  }),
+                },
+                { skewX: '-20deg' },
+              ],
+            }}
+          />
+        )}
+      </Animated.View>
     </Animated.View>
+  );
+}
+
+/**
+ * iOS 18-style Sliding Segmented Control with spring-gliding active pill indicator.
+ */
+export function SlidingSegmentedControl<T extends string>({
+  options,
+  value,
+  onChange,
+  trackBg,
+  activeBg,
+  activeTextColor = '#FFFFFF',
+  inactiveTextColor,
+  height = 36,
+  padding = 4,
+  style,
+}: {
+  options: { id: T; label: string; icon?: React.ReactNode }[];
+  value: T;
+  onChange: (next: T) => void;
+  trackBg: string;
+  activeBg: string;
+  activeTextColor?: string;
+  inactiveTextColor: string;
+  height?: number;
+  padding?: number;
+  style?: StyleProp<ViewStyle>;
+}) {
+  const [trackWidth, setTrackWidth] = useState(0);
+  const activeIdx = Math.max(
+    0,
+    options.findIndex(o => o.id === value)
+  );
+  const slideX = useRef(new Animated.Value(0)).current;
+  const initializedRef = useRef(false);
+
+  const innerWidth = Math.max(0, trackWidth - padding * 2);
+  const segWidth = options.length > 0 ? innerWidth / options.length : 0;
+
+  useEffect(() => {
+    if (segWidth <= 0) return;
+    const target = activeIdx * segWidth;
+    if (!initializedRef.current) {
+      initializedRef.current = true;
+      slideX.setValue(target);
+      return;
+    }
+    Animated.spring(slideX, {
+      toValue: target,
+      speed: 26,
+      bounciness: 5,
+      useNativeDriver: true,
+    }).start();
+  }, [activeIdx, segWidth]);
+
+  return (
+    <View
+      onLayout={e => setTrackWidth(e.nativeEvent.layout.width)}
+      style={[
+        {
+          flexDirection: 'row',
+          alignItems: 'center',
+          backgroundColor: trackBg,
+          borderRadius: 999,
+          padding,
+          height: height + padding * 2,
+          position: 'relative',
+        },
+        style,
+      ]}
+    >
+      {segWidth > 0 && (
+        <Animated.View
+          pointerEvents="none"
+          style={{
+            position: 'absolute',
+            left: padding,
+            top: padding,
+            width: segWidth,
+            height,
+            borderRadius: 999,
+            backgroundColor: activeBg,
+            transform: [{ translateX: slideX }],
+            shadowColor: '#000',
+            shadowOffset: { width: 0, height: 2 },
+            shadowOpacity: 0.14,
+            shadowRadius: 5,
+            elevation: 2,
+          }}
+        />
+      )}
+
+      {options.map(opt => {
+        const active = opt.id === value;
+        return (
+          <Pressable
+            key={opt.id}
+            onPress={() => {
+              if (!active) {
+                haptics.playSelect();
+                onChange(opt.id);
+              }
+            }}
+            style={[
+              {
+                flex: 1,
+                height,
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 6,
+                paddingHorizontal: 10,
+                zIndex: 1,
+              },
+              Platform.OS === 'web' ? ({ cursor: 'pointer' } as unknown as ViewStyle) : undefined,
+            ]}
+          >
+            {opt.icon}
+            <Text
+              style={{
+                fontSize: 12.5,
+                fontWeight: '600',
+                color: active ? activeTextColor : inactiveTextColor,
+              }}
+              numberOfLines={1}
+            >
+              {opt.label}
+            </Text>
+          </Pressable>
+        );
+      })}
+    </View>
   );
 }

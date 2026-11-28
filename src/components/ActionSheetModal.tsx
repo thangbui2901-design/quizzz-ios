@@ -11,8 +11,8 @@ import {
   ViewStyle,
 } from 'react-native';
 import { BlurView } from 'expo-blur';
-import { Ionicons } from '@expo/vector-icons';
-import { AppColors, TYPO, hexToRgba, softShadow } from '../theme/theme';
+import Ionicons from '@expo/vector-icons/Ionicons';
+import { AppColors, MODAL_SUPPORTED_ORIENTATIONS, TYPO, hexToRgba, softShadow } from '../theme/theme';
 import { HoverPillButton } from './LuxuryPrimitives';
 import { haptics } from '../utils/haptics';
 
@@ -86,7 +86,13 @@ export function ActionSheetModal({
       : undefined;
 
   return (
-    <Modal visible={visible} transparent animationType="none" onRequestClose={onClose}>
+    <Modal
+      visible={visible}
+      transparent
+      animationType="none"
+      supportedOrientations={MODAL_SUPPORTED_ORIENTATIONS}
+      onRequestClose={onClose}
+    >
       <View
         style={[
           styles.overlay,
