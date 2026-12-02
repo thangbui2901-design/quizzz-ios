@@ -8,6 +8,7 @@ import {
   TextInput,
   Modal,
   Image,
+  ActivityIndicator,
   Animated,
   Platform,
   StyleSheet,
@@ -15,7 +16,7 @@ import {
 } from 'react-native';
 import { BlurView } from 'expo-blur';
 import { LinearGradient } from 'expo-linear-gradient';
-import Ionicons from '@expo/vector-icons/Ionicons';
+import Ionicons from '../components/AppIcon';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   ExamSession,
@@ -50,6 +51,7 @@ import {
 import { SpotlightCard, HoverPillButton } from '../components/LuxuryPrimitives';
 import { haptics } from '../utils/haptics';
 import { soundEffects } from '../utils/soundEffects';
+import { AiTutorModal, AiTutorContext } from '../components/AiTutorModal';
 
 interface ExamPlayerScreenProps {
   session: ExamSession;
@@ -229,6 +231,31 @@ export function ExamPlayerScreen({
   });
   const [noteBoxOpen, setNoteBoxOpen] = useState(false);
   const [paletteFilter, setPaletteFilter] = useState<'all' | 'unanswered' | 'bookmarked'>('all');
+  const [tutorContext, setTutorContext] = useState<AiTutorContext | null>(null);
+  const [savedExplanationsMap, setSavedExplanationsMap] = useState<Record<string, string>>({});
+
+  const handleOpenAiTutor = () => {
+    cancelAutoNext();
+    haptics.playSelect();
+    setTutorContext({
+      question: currentQ,
+      questionNumber: currentIndex + 1,
+      userAnswer: answers[currentQ.id],
+      subjectName: subject?.name,
+      canSaveExplanation: !session.isCustomMix,
+    });
+  };
+
+  const handleSaveAiExplanationToQuiz = (qId: string, text: string) => {
+    const updatedQuiz: Quiz = {
+      ...quiz,
+      questions: quiz.questions.map(q => (q.id === qId ? { ...q, explanation: text } : q)),
+      updatedAt: Date.now(),
+    };
+    onUpdateQuizMeta(updatedQuiz);
+    setSavedExplanationsMap(prev => ({ ...prev, [qId]: text }));
+    haptics.playCorrect();
+  };
 
   const questionTimesRef = useRef<Record<string, number>>({});
   const questionEnteredAtRef = useRef<number>(Date.now());
@@ -580,6 +607,12 @@ export function ExamPlayerScreen({
       } else if (e.key === 'ArrowLeft') {
         e.preventDefault();
         if (currentIndex > 0) navigateTo(currentIndex - 1);
+      } else if (e.key.toLowerCase() === 'm') {
+        e.preventDefault();
+        toggleBookmark(currentQ.id);
+      } else if (e.key.toLowerCase() === 'n') {
+        e.preventDefault();
+        setNoteBoxOpen(v => !v);
       } else if (
         (activeQType === 'multiple_choice' || activeQType === 'true_false') &&
         !optionsHiddenNow
@@ -616,6 +649,18 @@ export function ExamPlayerScreen({
     answers,
     lockedPractice,
   ]);
+
+  // Web Guard: prevent accidental F5 / tab close while exam has progress
+  useEffect(() => {
+    if (Platform.OS !== 'web' || typeof window === 'undefined') return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (submittedRef.current || answeredCount === 0) return;
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [answeredCount]);
 
   const webModalBlur: ViewStyle | undefined =
     Platform.OS === 'web'
@@ -960,21 +1005,24 @@ export function ExamPlayerScreen({
         )}
       </View>
 
-      {/* Classic Split Workspace — Elevated Craft */}
+      {/* Classic Split Workspace — Full-Screen Edge-to-Edge Scroll at Bottom */}
       <View
         style={[
           styles.workspaceShell,
           {
             flexDirection: isTablet ? 'row' : 'column',
             paddingHorizontal: isTablet ? 24 : 14,
-            paddingBottom: Math.max(insets.bottom + 14, 18),
           },
         ]}
       >
         {/* Left Focus Stage */}
         <ScrollView
           style={{ flex: 1 }}
-          contentContainerStyle={styles.stageScroll}
+          contentInsetAdjustmentBehavior="never"
+          contentContainerStyle={[
+            styles.stageScroll,
+            { paddingBottom: Math.max(insets.bottom + 24, 30) },
+          ]}
           showsVerticalScrollIndicator={false}
         >
           <View style={styles.stageColumn}>
@@ -1621,41 +1669,70 @@ export function ExamPlayerScreen({
                       </SpotlightCard>
                     )}
 
-                    {/* EXPLANATION CARD (Practice Mode after answering) */}
-                    {isPracticeLocked && currentQ.explanation ? (
-                      <View
-                        style={[
-                          styles.explanationCard,
-                          {
-                            backgroundColor: isCurrentCorrect
-                              ? colors.successSoft
-                              : colors.primarySoft,
-                          },
-                        ]}
-                      >
-                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                          <Ionicons
-                            name="bulb"
-                            size={15}
-                            color={isCurrentCorrect ? colors.success : colors.primary}
-                          />
+                    {/* EXPLANATION CARD + DEDICATED AI TUTOR LAUNCHER (Practice Mode after answering) */}
+                    {isPracticeLocked && (
+                      <View style={{ gap: 10 }}>
+                        {(savedExplanationsMap[currentQ.id] || currentQ.explanation) ? (
+                          <View
+                            style={[
+                              styles.explanationCard,
+                              {
+                                backgroundColor: isCurrentCorrect
+                                  ? colors.successSoft
+                                  : colors.primarySoft,
+                              },
+                            ]}
+                          >
+                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                              <Ionicons
+                                name="bulb"
+                                size={15}
+                                color={isCurrentCorrect ? colors.success : colors.primary}
+                              />
+                              <Text
+                                style={{
+                                  fontSize: 12,
+                                  fontWeight: '700',
+                                  color: isCurrentCorrect ? colors.success : colors.primary,
+                                }}
+                              >
+                                GIẢI THÍCH CHI TIẾT
+                              </Text>
+                            </View>
+                            <MathText
+                              text={savedExplanationsMap[currentQ.id] || currentQ.explanation || ''}
+                              colors={colors}
+                              style={{ fontSize: 14, lineHeight: 22, color: colors.text }}
+                            />
+                          </View>
+                        ) : null}
+
+                        <HoverPillButton
+                          colors={colors}
+                          variant="subtle"
+                          onPress={handleOpenAiTutor}
+                          style={{ alignSelf: 'flex-start' }}
+                          contentStyle={{
+                            paddingHorizontal: 15,
+                            height: 36,
+                            gap: 7,
+                            backgroundColor: colors.primarySoft,
+                          }}
+                        >
+                          <Ionicons name="sparkles" size={14} color={colors.primary} />
                           <Text
                             style={{
-                              fontSize: 12,
-                              fontWeight: '700',
-                              color: isCurrentCorrect ? colors.success : colors.primary,
+                              fontSize: 12.5,
+                              fontWeight: '600',
+                              color: colors.primary,
                             }}
                           >
-                            GIẢI THÍCH CHI TIẾT
+                            Hỏi Gia sư AI · Giải thích & ví dụ
                           </Text>
-                        </View>
-                        <MathText
-                          text={currentQ.explanation}
-                          colors={colors}
-                          style={{ fontSize: 14, lineHeight: 22, color: colors.text }}
-                        />
+                          <Ionicons name="chevron-forward" size={13} color={colors.primary} />
+                        </HoverPillButton>
                       </View>
-                    ) : null}
+                    )}
                   </>
                 )}
 
@@ -1732,6 +1809,37 @@ export function ExamPlayerScreen({
                     />
                   </HoverPillButton>
                 </View>
+
+                {/* SUBTLE DESKTOP KEYBOARD SHORTCUT HINT STRIP */}
+                {Platform.OS === 'web' && isTablet && (
+                  <View style={{ flexDirection: 'row', justifyContent: 'center', flexWrap: 'wrap', gap: 12, opacity: 0.72 }}>
+                    {[
+                      { k: 'A–D / 1–4', lbl: 'Chọn đáp án' },
+                      { k: '← / →', lbl: 'Chuyển câu' },
+                      { k: 'M', lbl: 'Đánh dấu' },
+                      { k: 'N', lbl: 'Ghi chú' },
+                      { k: 'Esc', lbl: 'Thoát' },
+                    ].map(sc => (
+                      <View key={sc.k} style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+                        <View
+                          style={{
+                            paddingHorizontal: 6,
+                            paddingVertical: 2,
+                            borderRadius: 6,
+                            backgroundColor: colors.cardAlt,
+                            borderWidth: 1,
+                            borderColor: colors.separator,
+                          }}
+                        >
+                          <Text style={{ fontSize: 10.5, fontWeight: '700', color: colors.textSecondary }}>
+                            {sc.k}
+                          </Text>
+                        </View>
+                        <Text style={{ fontSize: 11, color: colors.textMuted }}>{sc.lbl}</Text>
+                      </View>
+                    ))}
+                  </View>
+                )}
 
                 {/* REFINED COLLAPSIBLE MNEMONIC NOTE & TAGS */}
                 <View
@@ -1836,6 +1944,7 @@ export function ExamPlayerScreen({
                 backgroundColor: colors.card,
                 borderColor: colors.border,
                 borderTopColor: topRimHighlight,
+                marginBottom: Math.max(insets.bottom + 14, 18),
               },
               softShadow(colors.isDark, 'sm'),
             ]}
@@ -2065,6 +2174,15 @@ export function ExamPlayerScreen({
           </View>
         </View>
       </Modal>
+
+      {/* Dedicated AI Tutor Follow-Up Chat Sheet */}
+      <AiTutorModal
+        visible={Boolean(tutorContext)}
+        context={tutorContext}
+        colors={colors}
+        onClose={() => setTutorContext(null)}
+        onSaveExplanation={handleSaveAiExplanationToQuiz}
+      />
     </View>
   );
 }

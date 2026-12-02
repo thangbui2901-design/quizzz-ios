@@ -14,7 +14,7 @@ import {
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { BlurView } from 'expo-blur';
 import * as Clipboard from 'expo-clipboard';
-import Ionicons from '@expo/vector-icons/Ionicons';
+import Ionicons from './AppIcon';
 import { AppColors, MODAL_SUPPORTED_ORIENTATIONS, TYPO, hexToRgba, softShadow } from '../theme/theme';
 import { decodeQuizFromShareString, DecodedSharedQuiz } from '../utils/shareCodec';
 import { HoverPillButton } from './LuxuryPrimitives';

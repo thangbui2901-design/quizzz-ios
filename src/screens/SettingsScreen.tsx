@@ -18,7 +18,7 @@ import { BlurView } from 'expo-blur';
 import { File, Paths } from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
 import * as DocumentPicker from 'expo-document-picker';
-import Ionicons from '@expo/vector-icons/Ionicons';
+import Ionicons from '../components/AppIcon';
 import { Subject, Quiz, QuizAttempt, BackupData, AppSettings } from '../types';
 import {
   AppColors,
@@ -27,6 +27,7 @@ import {
   ACCENT_SWATCHES,
   MODAL_SUPPORTED_ORIENTATIONS,
   TYPO,
+  resolveThemeColors,
   hexToRgba,
   softShadow,
   useResponsive,
@@ -37,6 +38,13 @@ import {
   ThemeTransitionOverlay,
   ThemeTransitionHandle,
 } from '../components/ThemeTransitionOverlay';
+import { FirebaseCloudSyncSection } from '../components/FirebaseCloudSyncSection';
+import { GeminiAiSettingsSection } from '../components/GeminiAiSettingsSection';
+import {
+  geminiAiService,
+  GeminiThinkingLevel,
+  THINKING_LEVEL_META,
+} from '../services/geminiAi';
 import { storageService } from '../storage/storage';
 import { haptics } from '../utils/haptics';
 import {
@@ -64,7 +72,7 @@ interface SettingsModalProps {
   showToast: (msg: string, type?: 'success' | 'error') => void;
 }
 
-type SettingsSection = 'appearance' | 'study' | 'profile' | 'data';
+type SettingsSection = 'appearance' | 'study' | 'ai' | 'profile' | 'data';
 
 const WEB_INPUT_CLEAN =
   Platform.OS === 'web' ? ({ outlineStyle: 'none' } as unknown as object) : undefined;
@@ -165,6 +173,12 @@ const SIDEBAR_ITEMS: {
     squircleBg: '#5856D6',
   },
   {
+    id: 'ai',
+    label: 'Trợ lý AI (Gemini)',
+    icon: 'sparkles',
+    squircleBg: '#AF52DE',
+  },
+  {
     id: 'data',
     label: 'Dữ liệu & Sao lưu',
     icon: 'cloud-upload',
@@ -200,6 +214,17 @@ export function SettingsScreen({
   const [mobilePage, setMobilePage] = useState<SettingsSection | null>(null);
   const [mobileNavDir, setMobileNavDir] = useState<'left' | 'right'>('left');
   const [clearConfirmOpen, setClearConfirmOpen] = useState(false);
+  const [aiStatusSummary, setAiStatusSummary] = useState<{
+    hasKey: boolean;
+    thinkingLevel: GeminiThinkingLevel;
+  }>({ hasKey: false, thinkingLevel: 'medium' });
+
+  useEffect(() => {
+    if (!visible) return;
+    geminiAiService.getRuntimeSummary().then(s => {
+      setAiStatusSummary({ hasKey: s.hasKey, thinkingLevel: s.thinkingLevel });
+    });
+  }, [visible]);
 
   const modalScale = useRef(new Animated.Value(1)).current;
   const modalSlideY = useRef(new Animated.Value(0)).current;
@@ -267,19 +292,30 @@ export function SettingsScreen({
   const currentAvatar =
     AVATAR_PRESETS.find(a => a.id === settings.avatarId) || AVATAR_PRESETS[0];
 
+  const lastLightThemeRef = useRef<string>(
+    settings.themeId === 'warm-cream' ? 'warm-cream' : 'lavender-daylight'
+  );
+  if (settings.themeId === 'warm-cream' || settings.themeId === 'lavender-daylight') {
+    lastLightThemeRef.current = settings.themeId;
+  }
+
   const handleSelectTheme = (
     themeId: string,
     isDarkPreset: boolean,
     origin?: { x?: number; y?: number }
   ) => {
     haptics.playSelect();
+    if (!isDarkPreset) {
+      lastLightThemeRef.current = themeId;
+    }
     const patch: Partial<AppSettings> = {
       themeId,
       theme: isDarkPreset ? 'dark' : 'light',
     };
+    const nextBg = resolveThemeColors(themeId, settings.accentColor).bg;
     if (Platform.OS !== 'web' && localThemeTransitionRef.current) {
       localThemeTransitionRef.current.triggerThemeChange(
-        isDarkPreset ? '#05060C' : '#F4F5FA',
+        nextBg,
         () => {
           onUpdateSettings(patch);
         },
@@ -425,6 +461,7 @@ export function SettingsScreen({
   const sectionTitleMap: Record<SettingsSection, string> = {
     appearance: 'Màn hình & Giao diện',
     study: 'Phòng thi & Luyện tập',
+    ai: 'Trợ lý AI (Gemini)',
     profile: 'Hồ sơ cá nhân',
     data: 'Dữ liệu & Sao lưu',
   };
@@ -432,13 +469,13 @@ export function SettingsScreen({
   // --- PANE 1: iPadOS DISPLAY & BRIGHTNESS STYLE APPEARANCE ---
   const renderAppearancePane = () => {
     const currentId =
-      settings.themeId === 'lavender-daylight' ? 'lavender-daylight' : 'oled-obsidian';
+      THEME_PRESETS.find(p => p.id === settings.themeId)?.id ?? 'oled-obsidian';
 
     return (
       <View style={styles.paneStack}>
         <View style={styles.iosSection}>
           <Text style={[styles.iosSectionHeader, { color: colors.textMuted }]}>GIAO DIỆN</Text>
-          <View style={[styles.iosGroupCard, { backgroundColor: colors.card, padding: 18 }]}>
+          <View style={[styles.iosGroupCard, { backgroundColor: colors.card, padding: 14 }]}>
             <View style={styles.iosThemeRow}>
               {THEME_PRESETS.map(preset => {
                 const isSelected = currentId === preset.id;
@@ -513,7 +550,12 @@ export function SettingsScreen({
                     </View>
 
                     {/* Label + Authentic iOS Radio Checkmark underneath */}
-                    <Text style={[styles.iosThemeLabel, { color: colors.text }]}>
+                    <Text
+                      style={[styles.iosThemeLabel, { color: colors.text }]}
+                      numberOfLines={1}
+                      adjustsFontSizeToFit
+                      minimumFontScale={0.82}
+                    >
                       {preset.name}
                     </Text>
                     <View
@@ -955,9 +997,26 @@ export function SettingsScreen({
     </View>
   );
 
+  // --- PANE 3.5: DEDICATED AI ASSISTANT (GEMINI) ---
+  const renderAiPane = () => (
+    <GeminiAiSettingsSection
+      colors={colors}
+      showToast={showToast}
+      onStatusChange={setAiStatusSummary}
+    />
+  );
+
   // --- PANE 4: iPadOS DATA & BACKUP ---
   const renderDataPane = () => (
     <View style={styles.paneStack}>
+      <FirebaseCloudSyncSection
+        colors={colors}
+        settings={settings}
+        onUpdateSettings={onUpdateSettings}
+        onReloadAll={onReloadAll}
+        showToast={showToast}
+      />
+
       <View style={styles.iosSection}>
         <Text style={[styles.iosSectionHeader, { color: colors.textMuted }]}>LƯU TRỮ TRÊN MÁY</Text>
         <View style={[styles.iosGroupCard, { backgroundColor: colors.card }]}>
@@ -1352,6 +1411,7 @@ export function SettingsScreen({
                 >
                   {activeSection === 'appearance' && renderAppearancePane()}
                   {activeSection === 'study' && renderStudyPane()}
+                  {activeSection === 'ai' && renderAiPane()}
                   {activeSection === 'profile' && renderProfilePane()}
                   {activeSection === 'data' && renderDataPane()}
                 </ScreenTransition>
@@ -1408,11 +1468,17 @@ export function SettingsScreen({
                         {SIDEBAR_ITEMS.map((item, idx) => {
                           const rightMeta =
                             item.id === 'appearance'
-                              ? colors.isDark
+                              ? settings.themeId === 'warm-cream'
+                                ? 'Kem Sáng'
+                                : colors.isDark
                                 ? 'Tối'
                                 : 'Sáng'
                               : item.id === 'study'
                               ? `${settings.dailyGoal} câu`
+                              : item.id === 'ai'
+                              ? aiStatusSummary.hasKey
+                                ? `Sẵn sàng · ${THINKING_LEVEL_META[aiStatusSummary.thinkingLevel].shortLabel}`
+                                : 'Chưa bật'
                               : `${subjects.length} môn`;
                           return (
                             <React.Fragment key={item.id}>
@@ -1502,7 +1568,7 @@ export function SettingsScreen({
                               value={colors.isDark}
                               onValueChange={(v, origin) =>
                                 handleSelectTheme(
-                                  v ? 'oled-obsidian' : 'lavender-daylight',
+                                  v ? 'oled-obsidian' : lastLightThemeRef.current,
                                   v,
                                   origin
                                 )
@@ -1570,6 +1636,7 @@ export function SettingsScreen({
                     <>
                       {mobilePage === 'appearance' && renderAppearancePane()}
                       {mobilePage === 'study' && renderStudyPane()}
+                      {mobilePage === 'ai' && renderAiPane()}
                       {mobilePage === 'profile' && renderProfilePane()}
                       {mobilePage === 'data' && renderDataPane()}
                     </>
@@ -1849,41 +1916,43 @@ const styles = StyleSheet.create({
     marginLeft: 16,
   },
 
-  // Display & Brightness Device Previews
+  // Display & Brightness Device Previews (3-Theme Row)
   iosThemeRow: {
     flexDirection: 'row',
-    gap: 16,
-    justifyContent: 'space-around',
+    gap: 10,
+    justifyContent: 'space-between',
   },
   iosAppearanceOption: {
     flex: 1,
     alignItems: 'center',
-    gap: 10,
+    gap: 8,
+    minWidth: 0,
   },
   miniDeviceFrame: {
     width: '100%',
-    height: 106,
-    borderRadius: 14,
+    height: 92,
+    borderRadius: 13,
     flexDirection: 'row',
     overflow: 'hidden',
   },
   miniDeviceSidebar: {
     width: '28%',
-    padding: 8,
-    gap: 5,
-  },
-  miniCardBlock: {
-    borderRadius: 6,
     padding: 6,
     gap: 4,
   },
+  miniCardBlock: {
+    borderRadius: 5,
+    padding: 5,
+    gap: 3.5,
+  },
   miniDotBar: {
-    height: 4,
+    height: 3.5,
     borderRadius: 2,
   },
   iosThemeLabel: {
-    fontSize: 13.5,
+    fontSize: 12.5,
     fontWeight: '500',
+    textAlign: 'center',
   },
   iosRadioCircle: {
     width: 22,

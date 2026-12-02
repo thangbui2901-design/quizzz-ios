@@ -1,0 +1,380 @@
+// ===============================================================
+// Assumed Data Model — "Quizzz" Study App (Expo React Native + Web)
+// ===============================================================
+//
+// All user data is strictly isolated per authenticated user under
+// `users/{userId}` and its subcollections. No collection is publicly
+// readable or writable, and no user may access another user's data.
+//
+// Architectural Note:
+// - Subcollection rules (`subjects`, `quizzes`, `attempts`) intentionally do
+//   not require `exists(/databases/$(database)/documents/users/$(userId))`,
+//   because `users/{userId}` stores sync summary metadata that may be written
+//   concurrently with or after initial subcollection sync. Strict owner-only
+//   isolation (`request.auth.uid == userId`) protects all paths.
+// - Offline-first epoch-millisecond timestamps (`number >= 0`) are used for
+//   `createdAt` / `updatedAt` so locally created records sync cleanly when
+//   coming back online.
+//
+// ---------------------------------------------------------------
+// Collection: users
+// Document ID: {userId} (must equal request.auth.uid)
+// Purpose: Per-user cloud sync metadata document
+// Fields:
+//   - updatedAt: number (required, >= 0) — Last sync epoch ms
+//   - displayName: string | null (optional, <= 120 chars) — User display name
+//   - lastDevice: string | null (optional, <= 80 chars) — Last syncing device label
+//   - subjectsCount: number (optional, >= 0) — Synced subjects count
+//   - quizzesCount: number (optional, >= 0) — Synced quizzes count
+//   - attemptsCount: number (optional, >= 0) — Synced attempts count
+//
+// ---------------------------------------------------------------
+// Collection: users/{userId}/subjects
+// Document ID: {subjectId} (1..128 chars)
+// Purpose: Study subject / course folder
+// Fields:
+//   - id: string (required, immutable, == subjectId, 1..128 chars)
+//   - name: string (required, 1..200 chars)
+//   - icon: string (required, 0..60 chars)
+//   - color: string (required, 0..32 chars)
+//   - createdAt: number (required, immutable, >= 0)
+//   - examDate: string | null (optional, <= 32 chars) — YYYY-MM-DD target date
+//   - updatedAt: number (optional, >= 0)
+//
+// ---------------------------------------------------------------
+// Collection: users/{userId}/quizzes
+// Document ID: {quizId} (1..128 chars)
+// Purpose: Quiz definition with embedded questions, passages, groups, vocab
+// Fields:
+//   - id: string (required, immutable, == quizId, 1..128 chars)
+//   - subjectId: string (required, 0..128 chars)
+//   - title: string (required, 1..300 chars)
+//   - questions: list (required, size <= 1000)
+//   - createdAt: number (required, immutable, >= 0)
+//   - updatedAt: number (required, >= 0)
+//   - description: string (optional, <= 2000 chars)
+//   - timeLimitMinutes: number (optional, >= 0)
+//   - defaultMode: string (optional, in ['practice', 'exam'])
+//   - shuffleQuestions: bool (optional)
+//   - shuffleOptions: bool (optional)
+//   - passages: list (optional, size <= 200)
+//   - groups: list (optional, size <= 200)
+//   - vocabularies: list (optional, size <= 1000)
+//
+// ---------------------------------------------------------------
+// Collection: users/{userId}/attempts
+// Document ID: {attemptId} (1..128 chars)
+// Purpose: Completed quiz attempt history and scoring breakdown
+// Fields:
+//   - id: string (required, immutable, == attemptId, 1..128 chars)
+//   - quizId: string (required, 0..128 chars)
+//   - quizTitle: string (required, 0..300 chars)
+//   - subjectId: string (required, 0..128 chars)
+//   - mode: string (required, in ['practice', 'exam'])
+//   - totalQuestions: number (required, >= 0)
+//   - correctCount: number (required, >= 0)
+//   - wrongCount: number (required, >= 0)
+//   - skippedCount: number (required, >= 0)
+//   - scoreTenScale: number (required, 0..10)
+//   - accuracyPercent: number (required, 0..100)
+//   - durationSeconds: number (required, >= 0)
+//   - answers: map (required, size <= 1000)
+//   - createdAt: number (required, immutable, >= 0)
+//   - questionTimes: map (optional, size <= 1000)
+//   - bookmarkedIds: list (optional, size <= 1000)
+//   - revisionIds: list (optional, size <= 1000)
+//
+// ===============================================================
+
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    // Check if the caller is authenticated
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Check if the authenticated caller owns the target user namespace
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    // Ensure the incoming document contains all required keys
+    function hasRequiredFields(data, fields) {
+      return data.keys().hasAll(fields);
+    }
+
+    // Ensure the incoming document contains ONLY allowed keys (no schema pollution)
+    function hasOnlyAllowedFields(data, fields) {
+      return data.keys().hasOnly(fields);
+    }
+
+    // Ensure immutable fields are neither modified nor deleted on update
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    // Validate a required string within inclusive length bounds
+    function isStringInRange(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    // Validate an optional string (if present, must be string within max length)
+    function isOptionalString(data, field, maxLen) {
+      return !(field in data) ||
+             (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    // Validate an optional nullable string (if present, must be null or bounded string)
+    function isOptionalNullableString(data, field, maxLen) {
+      return !(field in data) ||
+             data[field] == null ||
+             (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    // Validate a non-negative number (int or float)
+    function isNonNegativeNumber(val) {
+      return val is number && val >= 0;
+    }
+
+    // Validate an optional non-negative number
+    function isOptionalNonNegativeNumber(data, field) {
+      return !(field in data) || isNonNegativeNumber(data[field]);
+    }
+
+    // Validate a list with a maximum element count
+    function isValidList(val, maxSize) {
+      return val is list && val.size() <= maxSize;
+    }
+
+    // Validate an optional list with a maximum element count
+    function isOptionalList(data, field, maxSize) {
+      return !(field in data) || isValidList(data[field], maxSize);
+    }
+
+    // Validate an optional boolean
+    function isOptionalBool(data, field) {
+      return !(field in data) || data[field] is bool;
+    }
+
+    // Validate a map with a maximum key count
+    function isValidMapWithMaxSize(val, maxSize) {
+      return val is map && val.size() <= maxSize;
+    }
+
+    // Validate an optional map with a maximum key count
+    function isOptionalMapWithMaxSize(data, field, maxSize) {
+      return !(field in data) || isValidMapWithMaxSize(data[field], maxSize);
+    }
+
+    // Validate allowed quiz/attempt modes
+    function isValidExamMode(val) {
+      return val is string && val in ['practice', 'exam'];
+    }
+
+    // ===============================================================
+    // Domain Validators (called on BOTH create and update)
+    // ===============================================================
+
+    function isValidUserMeta(data) {
+      return hasOnlyAllowedFields(data, [
+               'updatedAt',
+               'displayName',
+               'lastDevice',
+               'subjectsCount',
+               'quizzesCount',
+               'attemptsCount'
+             ]) &&
+             hasRequiredFields(data, ['updatedAt']) &&
+             isNonNegativeNumber(data.updatedAt) &&
+             isOptionalNullableString(data, 'displayName', 120) &&
+             isOptionalNullableString(data, 'lastDevice', 80) &&
+             isOptionalNonNegativeNumber(data, 'subjectsCount') &&
+             isOptionalNonNegativeNumber(data, 'quizzesCount') &&
+             isOptionalNonNegativeNumber(data, 'attemptsCount');
+    }
+
+    function isValidSubject(data, subjectId) {
+      return hasOnlyAllowedFields(data, [
+               'id',
+               'name',
+               'icon',
+               'color',
+               'examDate',
+               'createdAt',
+               'updatedAt'
+             ]) &&
+             hasRequiredFields(data, [
+               'id',
+               'name',
+               'icon',
+               'color',
+               'createdAt'
+             ]) &&
+             isStringInRange(data.id, 1, 128) &&
+             data.id == subjectId &&
+             isStringInRange(data.name, 1, 200) &&
+             isStringInRange(data.icon, 0, 60) &&
+             isStringInRange(data.color, 0, 32) &&
+             isNonNegativeNumber(data.createdAt) &&
+             isOptionalNullableString(data, 'examDate', 32) &&
+             isOptionalNonNegativeNumber(data, 'updatedAt');
+    }
+
+    function isValidQuiz(data, quizId) {
+      return hasOnlyAllowedFields(data, [
+               'id',
+               'subjectId',
+               'title',
+               'description',
+               'timeLimitMinutes',
+               'defaultMode',
+               'shuffleQuestions',
+               'shuffleOptions',
+               'passages',
+               'groups',
+               'vocabularies',
+               'questions',
+               'createdAt',
+               'updatedAt'
+             ]) &&
+             hasRequiredFields(data, [
+               'id',
+               'subjectId',
+               'title',
+               'questions',
+               'createdAt',
+               'updatedAt'
+             ]) &&
+             isStringInRange(data.id, 1, 128) &&
+             data.id == quizId &&
+             isStringInRange(data.subjectId, 0, 128) &&
+             isStringInRange(data.title, 1, 300) &&
+             isValidList(data.questions, 1000) &&
+             isNonNegativeNumber(data.createdAt) &&
+             isNonNegativeNumber(data.updatedAt) &&
+             isOptionalString(data, 'description', 2000) &&
+             isOptionalNonNegativeNumber(data, 'timeLimitMinutes') &&
+             (!('defaultMode' in data) || isValidExamMode(data.defaultMode)) &&
+             isOptionalBool(data, 'shuffleQuestions') &&
+             isOptionalBool(data, 'shuffleOptions') &&
+             isOptionalList(data, 'passages', 200) &&
+             isOptionalList(data, 'groups', 200) &&
+             isOptionalList(data, 'vocabularies', 1000);
+    }
+
+    function isValidAttempt(data, attemptId) {
+      return hasOnlyAllowedFields(data, [
+               'id',
+               'quizId',
+               'quizTitle',
+               'subjectId',
+               'mode',
+               'totalQuestions',
+               'correctCount',
+               'wrongCount',
+               'skippedCount',
+               'scoreTenScale',
+               'accuracyPercent',
+               'durationSeconds',
+               'answers',
+               'questionTimes',
+               'bookmarkedIds',
+               'revisionIds',
+               'createdAt'
+             ]) &&
+             hasRequiredFields(data, [
+               'id',
+               'quizId',
+               'quizTitle',
+               'subjectId',
+               'mode',
+               'totalQuestions',
+               'correctCount',
+               'wrongCount',
+               'skippedCount',
+               'scoreTenScale',
+               'accuracyPercent',
+               'durationSeconds',
+               'answers',
+               'createdAt'
+             ]) &&
+             isStringInRange(data.id, 1, 128) &&
+             data.id == attemptId &&
+             isStringInRange(data.quizId, 0, 128) &&
+             isStringInRange(data.quizTitle, 0, 300) &&
+             isStringInRange(data.subjectId, 0, 128) &&
+             isValidExamMode(data.mode) &&
+             isNonNegativeNumber(data.totalQuestions) &&
+             isNonNegativeNumber(data.correctCount) &&
+             isNonNegativeNumber(data.wrongCount) &&
+             isNonNegativeNumber(data.skippedCount) &&
+             data.scoreTenScale is number && data.scoreTenScale >= 0 && data.scoreTenScale <= 10 &&
+             data.accuracyPercent is number && data.accuracyPercent >= 0 && data.accuracyPercent <= 100 &&
+             isNonNegativeNumber(data.durationSeconds) &&
+             isValidMapWithMaxSize(data.answers, 1000) &&
+             isNonNegativeNumber(data.createdAt) &&
+             isOptionalMapWithMaxSize(data, 'questionTimes', 1000) &&
+             isOptionalList(data, 'bookmarkedIds', 1000) &&
+             isOptionalList(data, 'revisionIds', 1000);
+    }
+
+    // ===============================================================
+    // Default Deny Everything
+    // ===============================================================
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ===============================================================
+    // Per-User Isolated Data Tree
+    // ===============================================================
+
+    match /users/{userId} {
+      allow read: if isOwner(userId);
+      allow create: if isOwner(userId) && isValidUserMeta(request.resource.data);
+      allow update: if isOwner(userId) && isValidUserMeta(request.resource.data);
+      allow delete: if isOwner(userId);
+
+      // Subject documents
+      match /subjects/{subjectId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         isValidSubject(request.resource.data, subjectId);
+        allow update: if isOwner(userId) &&
+                         isValidSubject(request.resource.data, subjectId) &&
+                         areImmutableFieldsUnchanged(['id', 'createdAt']);
+        allow delete: if isOwner(userId);
+      }
+
+      // Quiz documents
+      match /quizzes/{quizId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         isValidQuiz(request.resource.data, quizId);
+        allow update: if isOwner(userId) &&
+                         isValidQuiz(request.resource.data, quizId) &&
+                         areImmutableFieldsUnchanged(['id', 'createdAt']);
+        allow delete: if isOwner(userId);
+      }
+
+      // Quiz attempt documents
+      match /attempts/{attemptId} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) &&
+                         isValidAttempt(request.resource.data, attemptId);
+        allow update: if isOwner(userId) &&
+                         isValidAttempt(request.resource.data, attemptId) &&
+                         areImmutableFieldsUnchanged(['id', 'createdAt']);
+        allow delete: if isOwner(userId);
+      }
+    }
+  }
+}

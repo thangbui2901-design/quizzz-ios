@@ -1,7 +1,7 @@
 import React, { useRef, useState, useImperativeHandle, forwardRef } from 'react';
 import { View, Animated, Easing, Platform, StyleSheet, useWindowDimensions } from 'react-native';
 import Svg, { Defs, LinearGradient, Stop, Rect } from 'react-native-svg';
-import Ionicons from '@expo/vector-icons/Ionicons';
+import Ionicons from './AppIcon';
 
 export interface RippleOrigin {
   x?: number;
@@ -34,6 +34,7 @@ export const ThemeTransitionOverlay = forwardRef<ThemeTransitionHandle>(function
     active: boolean;
     color: string;
     isTargetDark: boolean;
+    isTargetWarm: boolean;
     showEmblem: boolean;
   } | null>(null);
 
@@ -129,12 +130,15 @@ export const ThemeTransitionOverlay = forwardRef<ThemeTransitionHandle>(function
         const lower = nextBgColor.toLowerCase();
         const isTargetDark =
           lower.startsWith('#0') || lower.startsWith('#1') || lower.startsWith('#2');
+        const isTargetWarm =
+          !isTargetDark && (lower === '#f8f5ee' || lower.startsWith('#f8f5') || lower.startsWith('#f5ef'));
         const showEmblem = origin?.showEmblem !== false;
 
         setVeilState({
           active: true,
-          color: isTargetDark ? '#05060C' : '#F4F5FA',
+          color: isTargetDark ? '#05060C' : isTargetWarm ? '#F8F5EE' : '#F4F5FA',
           isTargetDark,
+          isTargetWarm,
           showEmblem,
         });
 
@@ -251,8 +255,16 @@ export const ThemeTransitionOverlay = forwardRef<ThemeTransitionHandle>(function
   if (!veilState?.active) return null;
 
   const sweepHeight = Math.max(260, Math.round(height * 0.58));
-  const auroraColor = veilState.isTargetDark ? '#6366F1' : '#A78BFA';
-  const auroraCore = veilState.isTargetDark ? '#818CF8' : '#FDE68A';
+  const auroraColor = veilState.isTargetDark
+    ? '#6366F1'
+    : veilState.isTargetWarm
+    ? '#C66E4E'
+    : '#A78BFA';
+  const auroraCore = veilState.isTargetDark
+    ? '#818CF8'
+    : veilState.isTargetWarm
+    ? '#F3D39B'
+    : '#FDE68A';
   const emblemSpin = emblemRotate.interpolate({
     inputRange: [0, 0.65, 1],
     outputRange: ['-22deg', '0deg', '12deg'],
@@ -305,6 +317,8 @@ export const ThemeTransitionOverlay = forwardRef<ThemeTransitionHandle>(function
               {
                 backgroundColor: veilState.isTargetDark
                   ? 'rgba(129, 140, 248, 0.14)'
+                  : veilState.isTargetWarm
+                  ? 'rgba(198, 110, 78, 0.14)'
                   : 'rgba(245, 158, 11, 0.14)',
                 opacity: emblemOpacity,
                 transform: [{ scale: emblemScale }],
@@ -317,9 +331,13 @@ export const ThemeTransitionOverlay = forwardRef<ThemeTransitionHandle>(function
               {
                 backgroundColor: veilState.isTargetDark
                   ? 'rgba(24, 27, 46, 0.92)'
+                  : veilState.isTargetWarm
+                  ? 'rgba(255, 254, 251, 0.96)'
                   : 'rgba(255, 255, 255, 0.94)',
                 borderColor: veilState.isTargetDark
                   ? 'rgba(165, 180, 252, 0.30)'
+                  : veilState.isTargetWarm
+                  ? 'rgba(198, 110, 78, 0.30)'
                   : 'rgba(245, 158, 11, 0.28)',
                 opacity: emblemOpacity,
                 transform: [{ scale: emblemScale }, { rotate: emblemSpin }],
@@ -329,7 +347,13 @@ export const ThemeTransitionOverlay = forwardRef<ThemeTransitionHandle>(function
             <Ionicons
               name={veilState.isTargetDark ? 'moon' : 'sunny'}
               size={28}
-              color={veilState.isTargetDark ? '#A5B4FC' : '#F59E0B'}
+              color={
+                veilState.isTargetDark
+                  ? '#A5B4FC'
+                  : veilState.isTargetWarm
+                  ? '#C66E4E'
+                  : '#F59E0B'
+              }
             />
           </Animated.View>
         </View>

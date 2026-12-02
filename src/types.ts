@@ -59,6 +59,9 @@ export interface Question {
   savedForRevision?: boolean;
   wrongStreak?: number;
   correctStreak?: number;
+  srsBox?: number;
+  nextReviewAt?: number;
+  lastReviewedAt?: number;
   sourceQuizId?: string;
   hasWarning?: boolean;
   warningMessage?: string;
@@ -129,6 +132,8 @@ export interface AppSettings {
   kpiReminderEnabled?: boolean;
   kpiReminderHour?: number;
   kpiReminderMinute?: number;
+  autoCloudSync?: boolean;
+  lastCloudSyncAt?: number;
 }
 
 export type MainTab = 'exam' | 'revision' | 'history' | 'settings';

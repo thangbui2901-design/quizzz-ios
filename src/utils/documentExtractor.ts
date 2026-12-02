@@ -321,22 +321,13 @@ function extractPdfText(bytes: Uint8Array): string {
     .trim();
 }
 
-export async function extractTextFromDocument(
-  uri: string,
+export async function extractTextFromBytes(
+  bytes: Uint8Array,
   fileName: string,
   mimeType?: string
 ): Promise<ExtractedDocumentResult> {
   const lowerName = (fileName || '').toLowerCase();
   const lowerMime = (mimeType || '').toLowerCase();
-
-  let bytes: Uint8Array;
-  if (Platform.OS === 'web') {
-    const resp = await fetch(uri);
-    const buf = await resp.arrayBuffer();
-    bytes = new Uint8Array(buf);
-  } else {
-    bytes = await new File(uri).bytes();
-  }
 
   if (
     lowerName.endsWith('.docx') ||
@@ -365,4 +356,49 @@ export async function extractTextFromDocument(
     text: bytesToUtf8(bytes).replace(/\r\n/g, '\n').trim(),
     fileType: 'txt',
   };
+}
+
+export async function readFileAsBase64(uri: string): Promise<string> {
+  let bytes: Uint8Array;
+  if (Platform.OS === 'web') {
+    const resp = await fetch(uri);
+    const buf = await resp.arrayBuffer();
+    bytes = new Uint8Array(buf);
+  } else {
+    bytes = await new File(uri).bytes();
+  }
+  const binary = bytesToLatin1(bytes);
+  if (typeof btoa === 'function') {
+    return btoa(binary);
+  }
+  // Fallback base64 encoder
+  const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+  let out = '';
+  for (let i = 0; i < bytes.length; i += 3) {
+    const b0 = bytes[i];
+    const b1 = i + 1 < bytes.length ? bytes[i + 1] : 0;
+    const b2 = i + 2 < bytes.length ? bytes[i + 2] : 0;
+    const triplet = (b0 << 16) | (b1 << 8) | b2;
+    out += chars[(triplet >> 18) & 63];
+    out += chars[(triplet >> 12) & 63];
+    out += i + 1 < bytes.length ? chars[(triplet >> 6) & 63] : '=';
+    out += i + 2 < bytes.length ? chars[triplet & 63] : '=';
+  }
+  return out;
+}
+
+export async function extractTextFromDocument(
+  uri: string,
+  fileName: string,
+  mimeType?: string
+): Promise<ExtractedDocumentResult> {
+  let bytes: Uint8Array;
+  if (Platform.OS === 'web') {
+    const resp = await fetch(uri);
+    const buf = await resp.arrayBuffer();
+    bytes = new Uint8Array(buf);
+  } else {
+    bytes = await new File(uri).bytes();
+  }
+  return extractTextFromBytes(bytes, fileName, mimeType);
 }

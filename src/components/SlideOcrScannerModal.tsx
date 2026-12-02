@@ -12,7 +12,7 @@ import {
 } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import { WebView, type WebViewMessageEvent, type WebViewProps } from 'react-native-webview';
-import Ionicons from '@expo/vector-icons/Ionicons';
+import Ionicons from './AppIcon';
 import { AppColors } from '../theme/theme';
 import { cleanOcrQuizText } from '../utils/parser';
 import { haptics } from '../utils/haptics';

@@ -10,6 +10,7 @@ import {
   StyleSheet,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
+import { LinearGradient } from 'expo-linear-gradient';
 import * as Linking from 'expo-linking';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -24,21 +25,26 @@ import {
   ExamDraft,
 } from './src/types';
 import {
+  THEME_PRESETS,
   resolveThemeColors,
+  hexToRgba,
 } from './src/theme/theme';
 import { storageService, DEFAULT_SETTINGS } from './src/storage/storage';
+import { firebaseSyncService } from './src/services/firebaseSync';
 import {
   generateId,
   isQuestionReady,
   evaluateQuestionAnswer,
   shuffleArray,
 } from './src/utils/parser';
+import { applySpacedRepetitionResult } from './src/utils/spacedRepetition';
 import { decodeQuizFromShareString, DecodedSharedQuiz } from './src/utils/shareCodec';
 import { haptics } from './src/utils/haptics';
 import { soundEffects } from './src/utils/soundEffects';
 import { syncDailyKpiReminder } from './src/utils/notifications';
 
 import { ToastBanner } from './src/components/ToastBanner';
+import { WebDropZoneOverlay } from './src/components/WebDropZoneOverlay';
 import { FloatingGlassDock, DockTabItem } from './src/components/FloatingGlassDock';
 import { ScreenTransition } from './src/components/AnimatedPrimitives';
 import { ShareQuizQRModal, ReceiveSharedQuizModal } from './src/components/QuizShareQRModal';
@@ -80,6 +86,7 @@ function QuizNoteRoot() {
 
   const [isLoading, setIsLoading] = useState(true);
   const [showWelcomeSplash, setShowWelcomeSplash] = useState(true);
+  const [homeRevealTrigger, setHomeRevealTrigger] = useState(0);
   const homeRevealScale = useRef(new Animated.Value(0.96)).current;
   const homeRevealOpacity = useRef(new Animated.Value(0)).current;
   const [subjects, setSubjects] = useState<Subject[]>([]);
@@ -110,17 +117,43 @@ function QuizNoteRoot() {
   const themeRippleRef = useRef<ThemeTransitionHandle>(null);
   const bookOpenRef = useRef<BookOpenTransitionHandle>(null);
 
-  const resolvedThemeId =
-    settings.themeId === 'lavender-daylight' ||
-    (!settings.themeId &&
-      (settings.theme === 'light' || (settings.theme === 'system' && systemScheme !== 'dark')))
-      ? 'lavender-daylight'
-      : 'oled-obsidian';
+  const resolvedThemeId = useMemo(() => {
+    if (THEME_PRESETS.some(p => p.id === settings.themeId)) {
+      return settings.themeId;
+    }
+    if (
+      settings.theme === 'light' ||
+      (settings.theme === 'system' && systemScheme !== 'dark')
+    ) {
+      return 'lavender-daylight';
+    }
+    return 'oled-obsidian';
+  }, [settings.themeId, settings.theme, systemScheme]);
+
+  const lastLightThemeRef = useRef<string>('lavender-daylight');
+  if (resolvedThemeId !== 'oled-obsidian') {
+    lastLightThemeRef.current = resolvedThemeId;
+  }
+
   const colors = useMemo(
     () => resolveThemeColors(resolvedThemeId, settings.accentColor),
     [resolvedThemeId, settings.accentColor]
   );
   const isDark = colors.isDark;
+
+  // Web PWA polish: sync browser chrome theme-color & root canvas with active theme
+  useEffect(() => {
+    if (Platform.OS !== 'web' || typeof document === 'undefined') return;
+    document.documentElement.style.backgroundColor = colors.bg;
+    document.body.style.backgroundColor = colors.bg;
+    let meta = document.querySelector('meta[name="theme-color"]');
+    if (!meta) {
+      meta = document.createElement('meta');
+      meta.setAttribute('name', 'theme-color');
+      document.head.appendChild(meta);
+    }
+    meta.setAttribute('content', colors.bg);
+  }, [colors.bg]);
 
   const showToast = (message: string, type: 'success' | 'error' = 'success') => {
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
@@ -203,20 +236,21 @@ function QuizNoteRoot() {
     }
   }, [colors.bg]);
 
-  // Smooth GPU-friendly arrival: HomeScreen glides cleanly into focus as Welcome finishes
+  // Smooth GPU-friendly arrival: HomeScreen glides into focus and triggers staggered card pop-ups
   const triggerHomeWarpArrival = () => {
-    homeRevealScale.setValue(0.96);
+    setHomeRevealTrigger(prev => prev + 1);
+    homeRevealScale.setValue(0.98);
     homeRevealOpacity.setValue(0);
     Animated.parallel([
       Animated.timing(homeRevealScale, {
         toValue: 1,
-        duration: 320,
+        duration: 280,
         easing: Easing.out(Easing.cubic),
         useNativeDriver: true,
       }),
       Animated.timing(homeRevealOpacity, {
         toValue: 1,
-        duration: 280,
+        duration: 240,
         easing: Easing.out(Easing.cubic),
         useNativeDriver: true,
       }),
@@ -276,6 +310,22 @@ function QuizNoteRoot() {
   const handleSaveSubject = async (sub: Subject) => {
     await storageService.saveSubject(sub);
     await reloadAllData();
+    triggerBackgroundCloudSync();
+  };
+
+  const triggerBackgroundCloudSync = () => {
+    if (settings.autoCloudSync === false) return;
+    firebaseSyncService
+      .getStatus()
+      .then(st => {
+        if (!st.uid) return;
+        return firebaseSyncService.syncNow(settings.displayName).then(res => {
+          handleUpdateSettings({ lastCloudSyncAt: res.syncedAt });
+        });
+      })
+      .catch(() => {
+        // Silent background failure when offline
+      });
   };
 
   const handleDeleteSubject = async (sub: Subject) => {
@@ -293,6 +343,7 @@ function QuizNoteRoot() {
   const handleSaveQuiz = async (quiz: Quiz) => {
     await storageService.saveQuiz(quiz);
     await reloadAllData();
+    triggerBackgroundCloudSync();
   };
 
   const handleSaveQuizzesBatch = async (newQuizzes: Quiz[], deleteOriginalId?: string) => {
@@ -301,6 +352,7 @@ function QuizNoteRoot() {
     }
     await storageService.saveQuizzesBatch(newQuizzes);
     await reloadAllData();
+    triggerBackgroundCloudSync();
   };
 
   const handleDeleteQuiz = async (quizId: string) => {
@@ -420,17 +472,14 @@ function QuizNoteRoot() {
 
     targetQuizzes.forEach(qz => {
       let modified = false;
+      const now = Date.now();
       const updatedQuestions = qz.questions.map(q => {
         if (!(q.id in attempt.answers)) return q;
         const ans = attempt.answers[q.id];
         if (!ans) return q;
         modified = true;
         const isRight = evaluateQuestionAnswer(q, ans);
-        return {
-          ...q,
-          correctStreak: isRight ? (q.correctStreak || 0) + 1 : 0,
-          wrongStreak: isRight ? 0 : (q.wrongStreak || 0) + 1,
-        };
+        return applySpacedRepetitionResult(q, isRight, now);
       });
 
       if (modified) {
@@ -456,6 +505,7 @@ function QuizNoteRoot() {
       finishedSession.isCustomMix
     );
     await reloadAllData();
+    triggerBackgroundCloudSync();
     setExamSession(null);
     setViewingResult({
       attempt,
@@ -671,7 +721,7 @@ function QuizNoteRoot() {
             onToggleThemeRipple={origin =>
               handleThemeChangeWithRipple(
                 {
-                  themeId: isDark ? 'lavender-daylight' : 'oled-obsidian',
+                  themeId: isDark ? lastLightThemeRef.current : 'oled-obsidian',
                   theme: isDark ? 'light' : 'dark',
                 },
                 origin
@@ -690,6 +740,7 @@ function QuizNoteRoot() {
           settings={settings}
           examDraft={examDraft}
           colors={colors}
+          revealTrigger={homeRevealTrigger}
           onSelectSubject={openSubject}
           onResumeDraft={handleResumeExamDraft}
           onDiscardDraft={handleDiscardExamDraft}
@@ -703,7 +754,7 @@ function QuizNoteRoot() {
           onToggleThemeRipple={origin =>
             handleThemeChangeWithRipple(
               {
-                themeId: isDark ? 'lavender-daylight' : 'oled-obsidian',
+                themeId: isDark ? lastLightThemeRef.current : 'oled-obsidian',
                 theme: isDark ? 'light' : 'dark',
               },
               origin
@@ -717,7 +768,7 @@ function QuizNoteRoot() {
     const toggleDarkLightWithRipple = (origin?: RippleOrigin) =>
       handleThemeChangeWithRipple(
         {
-          themeId: isDark ? 'lavender-daylight' : 'oled-obsidian',
+          themeId: isDark ? lastLightThemeRef.current : 'oled-obsidian',
           theme: isDark ? 'light' : 'dark',
         },
         origin
@@ -779,14 +830,34 @@ function QuizNoteRoot() {
         ]}
       >
         <View style={styles.bodyRow}>
-          {/* Full-Width Content Canvas — Navigation lives in Floating Liquid-Glass Dock */}
+          {/* Full-Bleed Edge-to-Edge Content Canvas (Zero top/bottom ScrollView clipping!) */}
           <ScreenTransition
             transitionKey={screenKey}
             direction={transitionDir}
-            style={{ paddingTop: insets.top }}
           >
             {renderActiveContent()}
           </ScreenTransition>
+
+          {/* Soft Feathered Top Status-Bar Scrim so scrolling text melts gently behind clock/notch */}
+          {insets.top > 0 && (
+            <LinearGradient
+              pointerEvents="none"
+              colors={[
+                hexToRgba(colors.bg, 0.92),
+                hexToRgba(colors.bg, 0.42),
+                hexToRgba(colors.bg, 0),
+              ]}
+              locations={[0, 0.62, 1]}
+              style={{
+                position: 'absolute',
+                top: 0,
+                left: 0,
+                right: 0,
+                height: insets.top + 16,
+                zIndex: 40,
+              }}
+            />
+          )}
         </View>
 
         {/* Floating Apple Liquid-Glass Pill Dock + Detached Spotlight Search Orb */}
@@ -816,7 +887,7 @@ function QuizNoteRoot() {
         onOpenScanQR={() => setScanQrOpen(true)}
         onToggleDarkLight={() =>
           handleThemeChangeWithRipple({
-            themeId: isDark ? 'lavender-daylight' : 'oled-obsidian',
+            themeId: isDark ? lastLightThemeRef.current : 'oled-obsidian',
             theme: isDark ? 'light' : 'dark',
           })
         }
@@ -889,6 +960,48 @@ function QuizNoteRoot() {
 
       {/* Apple Celestial Silk Veil Theme Transition Overlay */}
       <ThemeTransitionOverlay ref={themeRippleRef} />
+
+      {/* Web-Only Global Drag & Drop Importer (.docx / .pdf / .txt / .json) */}
+      <WebDropZoneOverlay
+        colors={colors}
+        disabled={Boolean(examSession)}
+        defaultSubjectId={selectedSubjectId || subjects[0]?.id || ''}
+        onImportBackup={async parsed => {
+          await storageService.importBackup(parsed);
+          await reloadAllData();
+          haptics.playCorrect();
+          showToast(
+            `Đã khôi phục ${parsed.subjects.length} môn & ${parsed.quizzes.length} bộ đề!`
+          );
+        }}
+        onImportQuizDraft={async (draftQuiz, parsedCount, warning) => {
+          let targetSubId = draftQuiz.subjectId;
+          if (!targetSubId) {
+            const autoSub: Subject = {
+              id: generateId(),
+              name: 'Tổng hợp',
+              icon: 'BookOpen',
+              color: colors.primary,
+              createdAt: Date.now(),
+            };
+            await storageService.saveSubject(autoSub);
+            await reloadAllData();
+            targetSubId = autoSub.id;
+          }
+          setEditingQuiz({ ...draftQuiz, subjectId: targetSubId });
+          if (warning) {
+            showToast(warning, 'error');
+          } else {
+            haptics.playCorrect();
+            showToast(
+              parsedCount > 0
+                ? `Đã nhận diện ${parsedCount} câu hỏi từ file thả vào!`
+                : 'Đã mở file trong trình soạn đề — hãy kiểm tra & bổ sung câu hỏi.'
+            );
+          }
+        }}
+        showToast={showToast}
+      />
     </View>
   );
 }

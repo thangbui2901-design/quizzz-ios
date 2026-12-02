@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import {
   View,
   Text,
@@ -9,6 +9,7 @@ import {
   Modal,
   Switch,
   Image,
+  ActivityIndicator,
   Platform,
   StyleSheet,
   ViewStyle,
@@ -16,7 +17,7 @@ import {
 import * as ImagePicker from 'expo-image-picker';
 import * as DocumentPicker from 'expo-document-picker';
 import { BlurView } from 'expo-blur';
-import Ionicons from '@expo/vector-icons/Ionicons';
+import Ionicons from '../components/AppIcon';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   Quiz,
@@ -46,7 +47,11 @@ import { MathText } from '../components/MathText';
 import { SlideOcrScanner } from '../components/SlideOcrScannerModal';
 import { SpotlightCard, HoverPillButton } from '../components/LuxuryPrimitives';
 import { haptics } from '../utils/haptics';
-import { extractTextFromDocument } from '../utils/documentExtractor';
+import { extractTextFromDocument, readFileAsBase64 } from '../utils/documentExtractor';
+import {
+  geminiAiService,
+  AiDocumentAttachment,
+} from '../services/geminiAi';
 
 interface QuizBuilderScreenProps {
   quiz: Quiz;
@@ -136,11 +141,26 @@ export function QuizBuilderScreen({
 
   // Cross-platform Modals
   const [importModalOpen, setImportModalOpen] = useState(false);
-  const [importTab, setImportTab] = useState<'text' | 'ocr'>('text');
+  const [importTab, setImportTab] = useState<'text' | 'ocr' | 'ai'>('text');
   const [rawImportText, setRawImportText] = useState('');
   const [rawAnswerKey, setRawAnswerKey] = useState('');
   const [isExtractingDoc, setIsExtractingDoc] = useState(false);
   const [autoSplitChunk, setAutoSplitChunk] = useState<number | null>(null);
+
+  // AI Quiz Generator state (Multi-Image + Native PDF + Text)
+  const [aiSourceText, setAiSourceText] = useState('');
+  const [aiImages, setAiImages] = useState<{ base64: string; mimeType: string; uri: string }[]>([]);
+  const [aiPdfDoc, setAiPdfDoc] = useState<AiDocumentAttachment | null>(null);
+  const [aiQuestionCount, setAiQuestionCount] = useState<number>(10);
+  const [aiDifficulty, setAiDifficulty] = useState<'easy' | 'medium' | 'hard'>('medium');
+  const [isGeneratingAi, setIsGeneratingAi] = useState(false);
+
+  // Batch AI Auto-Explain Modal state
+  const [batchExplainOpen, setBatchExplainOpen] = useState(false);
+  const [batchExplainOnlyMissing, setBatchExplainOnlyMissing] = useState(true);
+  const [batchExplainRunning, setBatchExplainRunning] = useState(false);
+  const [batchExplainProgress, setBatchExplainProgress] = useState({ done: 0, total: 0 });
+  const batchAbortRef = useRef(false);
 
   const [keyModalOpen, setKeyModalOpen] = useState(false);
   const [standaloneKey, setStandaloneKey] = useState('');
@@ -379,6 +399,179 @@ export function QuizBuilderScreen({
     } catch {
       setIsExtractingDoc(false);
       showToast('Không thể đọc file Word / PDF này', 'error');
+    }
+  };
+
+  const handlePickAiDocument = async () => {
+    try {
+      const res = await DocumentPicker.getDocumentAsync({
+        type: [
+          'application/pdf',
+          'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+          'text/plain',
+        ],
+        copyToCacheDirectory: true,
+      });
+      if (res.canceled || !res.assets[0]) return;
+      const asset = res.assets[0];
+      const lowerName = (asset.name || '').toLowerCase();
+      setIsExtractingDoc(true);
+
+      // Native PDF Multimodal: attach raw PDF directly so Gemini reads scanned pages, tables & formulas!
+      if (lowerName.endsWith('.pdf') || (asset.mimeType || '').includes('pdf')) {
+        const base64 = await readFileAsBase64(asset.uri);
+        setIsExtractingDoc(false);
+        setAiPdfDoc({
+          base64,
+          mimeType: 'application/pdf',
+          name: asset.name || 'tai-lieu.pdf',
+        });
+        const cleanName = asset.name.replace(/\.pdf$/i, '').trim();
+        if (cleanName && title.startsWith('Bộ đề mới')) {
+          setTitle(cleanName);
+          markDirty();
+        }
+        haptics.playCorrect();
+        showToast(`Đã đính kèm PDF gốc "${asset.name}" cho Gemini đọc trực tiếp!`);
+        return;
+      }
+
+      const result = await extractTextFromDocument(asset.uri, asset.name, asset.mimeType);
+      setIsExtractingDoc(false);
+      if (result.warning) {
+        showToast(result.warning, 'error');
+        return;
+      }
+      if (!result.text.trim()) {
+        showToast('Không đọc được nội dung chữ trong file này', 'error');
+        return;
+      }
+      setAiSourceText(prev => (prev.trim() ? `${prev}\n\n${result.text}` : result.text));
+      const cleanName = asset.name.replace(/\.(docx|pdf|txt)$/i, '').trim();
+      if (cleanName && title.startsWith('Bộ đề mới')) {
+        setTitle(cleanName);
+        markDirty();
+      }
+      haptics.playCorrect();
+      showToast(`Đã nạp tài liệu "${asset.name}" cho AI!`);
+    } catch {
+      setIsExtractingDoc(false);
+      showToast('Không thể đọc file tài liệu này', 'error');
+    }
+  };
+
+  const handlePickAiSlideImage = async () => {
+    const perm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!perm.granted) {
+      showToast('Cần cấp quyền Thư viện ảnh để chọn slide/trang sách', 'error');
+      return;
+    }
+    const res = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ['images'],
+      quality: 0.76,
+      base64: true,
+      allowsMultipleSelection: true,
+      selectionLimit: 5,
+    });
+    if (res.canceled || !res.assets?.length) return;
+    const valid = res.assets
+      .filter(a => Boolean(a.base64))
+      .map(a => ({
+        base64: a.base64!,
+        mimeType: a.mimeType || 'image/jpeg',
+        uri: a.uri,
+      }));
+    if (valid.length === 0) {
+      showToast('Không đọc được dữ liệu ảnh — hãy thử ảnh khác.', 'error');
+      return;
+    }
+    setAiImages(prev => [...prev, ...valid].slice(0, 5));
+    haptics.playCorrect();
+    showToast(`Đã đính kèm ${valid.length} ảnh slide (tối đa 5 ảnh)!`);
+  };
+
+  const handleGenerateQuestionsWithAi = async () => {
+    if (!aiSourceText.trim() && aiImages.length === 0 && !aiPdfDoc) {
+      showToast('Hãy dán ghi chú, đính kèm PDF/Word hoặc chọn ảnh slide cho AI!', 'error');
+      return;
+    }
+    setIsGeneratingAi(true);
+    try {
+      const generated = await geminiAiService.generateQuestions({
+        sourceText: aiSourceText,
+        images: aiImages.map(({ base64, mimeType }) => ({ base64, mimeType })),
+        document: aiPdfDoc,
+        count: aiQuestionCount,
+        difficulty: aiDifficulty,
+        subjectName: subject?.name,
+        groupId: activeGroupId || groups[0]?.id,
+      });
+
+      const isSingleEmptyPlaceholder =
+        questions.length === 1 && !questions[0].content.trim();
+      const nextList = isSingleEmptyPlaceholder ? generated : [...questions, ...generated];
+      setQuestions(nextList);
+      setActiveQuestionId(generated[0].id);
+      markDirty();
+      setImportModalOpen(false);
+      setAiSourceText('');
+      setAiImages([]);
+      setAiPdfDoc(null);
+      haptics.playCorrect();
+      showToast(`AI Gemini đã tạo xong ${generated.length} câu hỏi kèm đáp án & giải thích!`);
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'Lỗi khi tạo đề bằng AI', 'error');
+      haptics.playWrong();
+    } finally {
+      setIsGeneratingAi(false);
+    }
+  };
+
+  const missingExplanationCount = useMemo(
+    () => questions.filter(q => q.content.trim() && !(q.explanation || '').trim()).length,
+    [questions]
+  );
+
+  const handleRunBatchAutoExplain = async () => {
+    const targets = questions.filter(q => {
+      if (!q.content.trim()) return false;
+      return batchExplainOnlyMissing ? !(q.explanation || '').trim() : true;
+    });
+    if (targets.length === 0) {
+      showToast('Tất cả câu hỏi hợp lệ đều đã có lời giải thích!', 'success');
+      return;
+    }
+    batchAbortRef.current = false;
+    setBatchExplainRunning(true);
+    setBatchExplainProgress({ done: 0, total: targets.length });
+    try {
+      const map = await geminiAiService.batchExplainQuestions({
+        questions: targets,
+        subjectName: subject?.name || title,
+        onProgress: (done, total) => setBatchExplainProgress({ done, total }),
+        shouldAbort: () => batchAbortRef.current,
+      });
+      const updatedCount = Object.keys(map).length;
+      if (updatedCount > 0) {
+        setQuestions(prev =>
+          prev.map(q => (map[q.id] ? { ...q, explanation: map[q.id] } : q))
+        );
+        markDirty();
+        haptics.playCorrect();
+        showToast(
+          batchAbortRef.current
+            ? `Đã dừng sớm — lưu được ${updatedCount} lời giải thích!`
+            : `Đã điền lời giải thích AI cho ${updatedCount} câu hỏi (dùng 100% offline)!`
+        );
+        setBatchExplainOpen(false);
+      } else if (!batchAbortRef.current) {
+        showToast('AI không trả về lời giải thích nào. Hãy thử lại.', 'error');
+      }
+    } catch (err: unknown) {
+      showToast(err instanceof Error ? err.message : 'Lỗi khi giải thích hàng loạt', 'error');
+      haptics.playWrong();
+    } finally {
+      setBatchExplainRunning(false);
     }
   };
 
@@ -622,6 +815,14 @@ export function QuizBuilderScreen({
               </Text>
             </HoverPillButton>
           )}
+          <HoverPillButton
+            colors={colors}
+            variant="subtle"
+            onPress={() => setBatchExplainOpen(true)}
+            contentStyle={[styles.deckIconBtn, { backgroundColor: colors.primarySoft }]}
+          >
+            <Ionicons name="sparkles-outline" size={14} color={colors.primary} />
+          </HoverPillButton>
           <HoverPillButton
             colors={colors}
             variant="subtle"
@@ -1867,9 +2068,9 @@ export function QuizBuilderScreen({
                   <Ionicons name="sparkles" size={16} color={colors.primary} />
                 </View>
                 <View>
-                  <Text style={[TYPO.title3, { color: colors.text }]}>Smart Import & OCR</Text>
+                  <Text style={[TYPO.title3, { color: colors.text }]}>Smart Import · OCR · AI</Text>
                   <Text style={{ fontSize: 12, color: colors.textMuted }}>
-                    Tự động tách câu hỏi, đáp án và định dạng [&lt;$&gt;]
+                    Nhập file Word/PDF, quét ảnh OCR hoặc để AI Gemini tự biên soạn đề
                   </Text>
                 </View>
               </View>
@@ -1885,8 +2086,8 @@ export function QuizBuilderScreen({
             </View>
 
             {/* Top Switcher + Live Counter */}
-            <View style={styles.spaceBetween}>
-              <View style={[styles.inlineSegment, { backgroundColor: colors.cardAlt, width: 250 }]}>
+            <View style={[styles.spaceBetween, { flexWrap: 'wrap', gap: 8 }]}>
+              <View style={[styles.inlineSegment, { backgroundColor: colors.cardAlt, flex: 1, minWidth: 260 }]}>
                 <HoverPillButton
                   colors={colors}
                   variant={importTab === 'text' ? 'primary' : 'ghost'}
@@ -1896,7 +2097,7 @@ export function QuizBuilderScreen({
                 >
                   <Text
                     style={{
-                      fontSize: 12.5,
+                      fontSize: 12,
                       fontWeight: '600',
                       color: importTab === 'text' ? '#FFFFFF' : colors.textSecondary,
                     }}
@@ -1913,12 +2114,34 @@ export function QuizBuilderScreen({
                 >
                   <Text
                     style={{
-                      fontSize: 12.5,
+                      fontSize: 12,
                       fontWeight: '600',
                       color: importTab === 'ocr' ? '#FFFFFF' : colors.textSecondary,
                     }}
                   >
-                    Quét ảnh OCR
+                    Quét OCR
+                  </Text>
+                </HoverPillButton>
+                <HoverPillButton
+                  colors={colors}
+                  variant={importTab === 'ai' ? 'primary' : 'ghost'}
+                  onPress={() => setImportTab('ai')}
+                  style={{ flex: 1 }}
+                  contentStyle={{ height: 32, gap: 4 }}
+                >
+                  <Ionicons
+                    name="sparkles"
+                    size={12}
+                    color={importTab === 'ai' ? '#FFFFFF' : colors.primary}
+                  />
+                  <Text
+                    style={{
+                      fontSize: 12,
+                      fontWeight: '600',
+                      color: importTab === 'ai' ? '#FFFFFF' : colors.primary,
+                    }}
+                  >
+                    AI tạo đề
                   </Text>
                 </HoverPillButton>
               </View>
@@ -2079,7 +2302,7 @@ export function QuizBuilderScreen({
                     </Text>
                   </HoverPillButton>
                 </>
-              ) : (
+              ) : importTab === 'ocr' ? (
                 <SlideOcrScanner
                   colors={colors}
                   showToast={showToast}
@@ -2088,8 +2311,404 @@ export function QuizBuilderScreen({
                     setImportTab('text');
                   }}
                 />
+              ) : (
+                <View style={{ gap: 12 }}>
+                  {/* Source Buttons: Document OR Slide Image */}
+                  <View style={{ flexDirection: 'row', gap: 8 }}>
+                    <HoverPillButton
+                      colors={colors}
+                      variant="subtle"
+                      onPress={() => {
+                        if (!isExtractingDoc) handlePickAiDocument();
+                      }}
+                      style={{ flex: 1 }}
+                      contentStyle={{ height: 40, gap: 6, backgroundColor: colors.primarySoft }}
+                    >
+                      <Ionicons
+                        name={isExtractingDoc ? 'hourglass-outline' : 'document-text-outline'}
+                        size={15}
+                        color={colors.primary}
+                      />
+                      <Text style={{ fontSize: 12.5, fontWeight: '600', color: colors.primary }}>
+                        {isExtractingDoc ? 'Đang đọc...' : 'Word / PDF / TXT'}
+                      </Text>
+                    </HoverPillButton>
+
+                    <HoverPillButton
+                      colors={colors}
+                      variant="subtle"
+                      onPress={handlePickAiSlideImage}
+                      style={{ flex: 1 }}
+                      contentStyle={{ height: 40, gap: 6, backgroundColor: colors.cardAlt }}
+                    >
+                      <Ionicons name="images-outline" size={15} color={colors.text} />
+                      <Text style={{ fontSize: 12.5, fontWeight: '600', color: colors.text }}>
+                        Ảnh slide ({aiImages.length}/5)
+                      </Text>
+                    </HoverPillButton>
+                  </View>
+
+                  {aiPdfDoc && (
+                    <View
+                      style={{
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        gap: 10,
+                        padding: 10,
+                        borderRadius: 14,
+                        backgroundColor: colors.primarySoft,
+                      }}
+                    >
+                      <Ionicons name="document-text" size={22} color={colors.primary} />
+                      <View style={{ flex: 1 }}>
+                        <Text
+                          style={{ fontSize: 13, fontWeight: '600', color: colors.text }}
+                          numberOfLines={1}
+                        >
+                          {aiPdfDoc.name}
+                        </Text>
+                        <Text style={{ fontSize: 11.5, color: colors.textSecondary }}>
+                          PDF gốc (hỗ trợ cả trang scan, bảng biểu & công thức)
+                        </Text>
+                      </View>
+                      <Pressable onPress={() => setAiPdfDoc(null)} hitSlop={8} style={{ padding: 4 }}>
+                        <Ionicons name="close-circle" size={20} color={colors.primary} />
+                      </Pressable>
+                    </View>
+                  )}
+
+                  {aiImages.length > 0 && (
+                    <ScrollView
+                      horizontal
+                      showsHorizontalScrollIndicator={false}
+                      contentContainerStyle={{ gap: 8 }}
+                    >
+                      {aiImages.map((img, idx) => (
+                        <View key={`${img.uri}-${idx}`} style={{ position: 'relative' }}>
+                          <Image
+                            source={{ uri: img.uri }}
+                            style={{ width: 64, height: 64, borderRadius: 12 }}
+                          />
+                          <Pressable
+                            onPress={() =>
+                              setAiImages(prev => prev.filter((_, i) => i !== idx))
+                            }
+                            style={{
+                              position: 'absolute',
+                              top: -5,
+                              right: -5,
+                              backgroundColor: colors.card,
+                              borderRadius: 10,
+                            }}
+                          >
+                            <Ionicons name="close-circle" size={18} color={colors.danger} />
+                          </Pressable>
+                        </View>
+                      ))}
+                    </ScrollView>
+                  )}
+
+                  <TextInput
+                    value={aiSourceText}
+                    onChangeText={setAiSourceText}
+                    multiline
+                    placeholder="Dán đoạn giáo trình, ghi chú bài học hoặc chủ đề muốn tạo câu hỏi trắc nghiệm..."
+                    placeholderTextColor={colors.textMuted}
+                    style={[
+                      styles.input,
+                      {
+                        minHeight: 138,
+                        textAlignVertical: 'top',
+                        backgroundColor: colors.cardAlt,
+                        color: colors.text,
+                        lineHeight: 21,
+                      },
+                      WEB_INPUT_CLEAN,
+                    ]}
+                  />
+
+                  {/* Question count + Difficulty */}
+                  <View style={{ gap: 8 }}>
+                    <View style={styles.spaceBetween}>
+                      <Text style={{ fontSize: 12, fontWeight: '600', color: colors.textSecondary }}>
+                        Số câu cần tạo
+                      </Text>
+                      <View style={{ flexDirection: 'row', gap: 6 }}>
+                        {[5, 10, 15, 20, 30].map(cnt => {
+                          const active = aiQuestionCount === cnt;
+                          return (
+                            <Pressable
+                              key={cnt}
+                              onPress={() => setAiQuestionCount(cnt)}
+                              style={{
+                                paddingHorizontal: 10,
+                                paddingVertical: 4,
+                                borderRadius: 999,
+                                backgroundColor: active ? colors.primary : colors.cardAlt,
+                              }}
+                            >
+                              <Text
+                                style={{
+                                  fontSize: 12,
+                                  fontWeight: '600',
+                                  color: active ? '#FFFFFF' : colors.textSecondary,
+                                }}
+                              >
+                                {cnt}
+                              </Text>
+                            </Pressable>
+                          );
+                        })}
+                      </View>
+                    </View>
+
+                    <View style={styles.spaceBetween}>
+                      <Text style={{ fontSize: 12, fontWeight: '600', color: colors.textSecondary }}>
+                        Độ khó
+                      </Text>
+                      <View style={{ flexDirection: 'row', gap: 6 }}>
+                        {(
+                          [
+                            { id: 'easy', label: 'Cơ bản' },
+                            { id: 'medium', label: 'Vừa sức' },
+                            { id: 'hard', label: 'Nâng cao' },
+                          ] as const
+                        ).map(d => {
+                          const active = aiDifficulty === d.id;
+                          return (
+                            <Pressable
+                              key={d.id}
+                              onPress={() => setAiDifficulty(d.id)}
+                              style={{
+                                paddingHorizontal: 11,
+                                paddingVertical: 5,
+                                borderRadius: 999,
+                                backgroundColor: active ? colors.primarySoft : colors.cardAlt,
+                                borderWidth: 1,
+                                borderColor: active ? colors.primary : 'transparent',
+                              }}
+                            >
+                              <Text
+                                style={{
+                                  fontSize: 12,
+                                  fontWeight: '600',
+                                  color: active ? colors.primary : colors.textSecondary,
+                                }}
+                              >
+                                {d.label}
+                              </Text>
+                            </Pressable>
+                          );
+                        })}
+                      </View>
+                    </View>
+                  </View>
+
+                  <HoverPillButton
+                    colors={colors}
+                    variant="primary"
+                    onPress={() => {
+                      if (!isGeneratingAi) handleGenerateQuestionsWithAi();
+                    }}
+                    contentStyle={{ gap: 8, height: 44 }}
+                  >
+                    {isGeneratingAi ? (
+                      <ActivityIndicator size="small" color="#FFFFFF" />
+                    ) : (
+                      <Ionicons name="sparkles" size={17} color="#FFFFFF" />
+                    )}
+                    <Text style={{ color: '#FFFFFF', fontSize: 14, fontWeight: '600' }}>
+                      {isGeneratingAi
+                        ? `Gemini đang biên soạn ${aiQuestionCount} câu hỏi...`
+                        : `Tạo ${aiQuestionCount} câu hỏi bằng AI Gemini`}
+                    </Text>
+                  </HoverPillButton>
+                </View>
               )}
             </ScrollView>
+          </View>
+        </View>
+      </Modal>
+
+      {/* BATCH AI AUTO-EXPLAIN MODAL */}
+      <Modal
+        visible={batchExplainOpen}
+        transparent
+        animationType="fade"
+        supportedOrientations={MODAL_SUPPORTED_ORIENTATIONS}
+        onRequestClose={() => {
+          if (!batchExplainRunning) setBatchExplainOpen(false);
+        }}
+      >
+        <View style={[styles.modalOverlay, { backgroundColor: modalBackdropColor }, webModalBlur]}>
+          {Platform.OS !== 'web' && (
+            <BlurView intensity={26} tint={colors.isDark ? 'dark' : 'light'} style={styles.absFill} />
+          )}
+          <Pressable
+            style={styles.absFill}
+            onPress={() => {
+              if (!batchExplainRunning) setBatchExplainOpen(false);
+            }}
+          />
+          <View
+            style={[
+              styles.modalCard,
+              { maxWidth: 460, backgroundColor: colors.card },
+              softShadow(colors.isDark, 'lg'),
+            ]}
+          >
+            <View style={styles.spaceBetween}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                <View style={[styles.modalIconBadge, { backgroundColor: colors.primarySoft }]}>
+                  <Ionicons name="sparkles" size={16} color={colors.primary} />
+                </View>
+                <View>
+                  <Text style={[TYPO.title3, { color: colors.text }]}>
+                    AI giải thích hàng loạt
+                  </Text>
+                  <Text style={{ fontSize: 12, color: colors.textMuted }}>
+                    Điền sẵn lời giải offline cho cả ngân hàng đề
+                  </Text>
+                </View>
+              </View>
+              {!batchExplainRunning && (
+                <HoverPillButton
+                  colors={colors}
+                  variant="subtle"
+                  onPress={() => setBatchExplainOpen(false)}
+                  contentStyle={{ width: 32, height: 32 }}
+                >
+                  <Ionicons name="close" size={16} color={colors.text} />
+                </HoverPillButton>
+              )}
+            </View>
+
+            <View style={{ padding: 12, borderRadius: 14, backgroundColor: colors.cardAlt, gap: 4 }}>
+              <Text style={{ fontSize: 13, fontWeight: '600', color: colors.text }}>
+                Hiện có {missingExplanationCount} / {questions.length} câu chưa có lời giải thích
+              </Text>
+              <Text style={{ fontSize: 12, color: colors.textMuted, lineHeight: 17 }}>
+                Gemini sẽ xử lý theo từng cụm 10 câu. Sau khi bấm Lưu bộ đề, toàn bộ lời giải sẽ hiển thị tức thì 100% offline.
+              </Text>
+            </View>
+
+            <View style={{ flexDirection: 'row', gap: 8 }}>
+              {(
+                [
+                  { onlyMissing: true, label: `Chỉ câu trống (${missingExplanationCount})` },
+                  { onlyMissing: false, label: `Viết lại toàn bộ (${questions.length})` },
+                ] as const
+              ).map(opt => {
+                const active = batchExplainOnlyMissing === opt.onlyMissing;
+                return (
+                  <Pressable
+                    key={String(opt.onlyMissing)}
+                    disabled={batchExplainRunning}
+                    onPress={() => setBatchExplainOnlyMissing(opt.onlyMissing)}
+                    style={{
+                      flex: 1,
+                      paddingVertical: 9,
+                      paddingHorizontal: 10,
+                      borderRadius: 12,
+                      alignItems: 'center',
+                      backgroundColor: active ? colors.primarySoft : colors.cardAlt,
+                      borderWidth: 1,
+                      borderColor: active ? colors.primary : 'transparent',
+                    }}
+                  >
+                    <Text
+                      style={{
+                        fontSize: 12,
+                        fontWeight: '600',
+                        color: active ? colors.primary : colors.textSecondary,
+                      }}
+                    >
+                      {opt.label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+
+            {batchExplainRunning && (
+              <View style={{ gap: 6 }}>
+                <View style={styles.spaceBetween}>
+                  <Text style={{ fontSize: 12.5, fontWeight: '600', color: colors.primary }}>
+                    Đang tạo lời giải thích...
+                  </Text>
+                  <Text
+                    style={{
+                      fontSize: 12.5,
+                      fontWeight: '700',
+                      color: colors.text,
+                      fontVariant: ['tabular-nums'],
+                    }}
+                  >
+                    {batchExplainProgress.done} / {batchExplainProgress.total} câu
+                  </Text>
+                </View>
+                <View
+                  style={{
+                    height: 6,
+                    borderRadius: 3,
+                    backgroundColor: colors.cardAlt,
+                    overflow: 'hidden',
+                  }}
+                >
+                  <View
+                    style={{
+                      height: '100%',
+                      borderRadius: 3,
+                      backgroundColor: colors.primary,
+                      width: `${
+                        batchExplainProgress.total > 0
+                          ? Math.round((batchExplainProgress.done / batchExplainProgress.total) * 100)
+                          : 0
+                      }%`,
+                    }}
+                  />
+                </View>
+              </View>
+            )}
+
+            <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 10 }}>
+              {batchExplainRunning ? (
+                <HoverPillButton
+                  colors={colors}
+                  variant="subtle"
+                  onPress={() => {
+                    batchAbortRef.current = true;
+                  }}
+                  contentStyle={{ paddingHorizontal: 18, height: 40, backgroundColor: colors.dangerSoft }}
+                >
+                  <Text style={{ fontSize: 13, fontWeight: '600', color: colors.danger }}>
+                    Dừng lại (giữ phần đã xong)
+                  </Text>
+                </HoverPillButton>
+              ) : (
+                <>
+                  <HoverPillButton
+                    colors={colors}
+                    variant="subtle"
+                    onPress={() => setBatchExplainOpen(false)}
+                    contentStyle={{ paddingHorizontal: 16, height: 40 }}
+                  >
+                    <Text style={{ fontSize: 13, fontWeight: '600', color: colors.text }}>Đóng</Text>
+                  </HoverPillButton>
+                  <HoverPillButton
+                    colors={colors}
+                    variant="primary"
+                    onPress={handleRunBatchAutoExplain}
+                    contentStyle={{ paddingHorizontal: 18, height: 40, gap: 6 }}
+                  >
+                    <Ionicons name="sparkles" size={15} color="#FFFFFF" />
+                    <Text style={{ fontSize: 13, fontWeight: '600', color: '#FFFFFF' }}>
+                      Bắt đầu điền lời giải
+                    </Text>
+                  </HoverPillButton>
+                </>
+              )}
+            </View>
           </View>
         </View>
       </Modal>

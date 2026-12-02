@@ -2,6 +2,7 @@ import { useWindowDimensions, Platform, ViewStyle, TextStyle } from 'react-nativ
 
 export interface AppColors {
   isDark: boolean;
+  isWarm?: boolean;
   bg: string;
   sidebarBg: string;
   card: string;
@@ -48,6 +49,7 @@ export function hexToRgba(hex: string, alpha: number): string {
 
 function makeThemeColors(cfg: {
   isDark: boolean;
+  isWarm?: boolean;
   bg: string;
   sidebarBg: string;
   card: string;
@@ -56,10 +58,21 @@ function makeThemeColors(cfg: {
   text?: string;
   textSecondary?: string;
   textMuted?: string;
+  separator?: string;
+  success?: string;
+  successSoft?: string;
+  danger?: string;
+  dangerSoft?: string;
+  warning?: string;
+  warningSoft?: string;
+  info?: string;
+  infoSoft?: string;
+  overlay?: string;
 }): AppColors {
   const isDark = cfg.isDark;
   return {
     isDark,
+    isWarm: cfg.isWarm ?? false,
     bg: cfg.bg,
     sidebarBg: cfg.sidebarBg,
     card: cfg.card,
@@ -70,25 +83,33 @@ function makeThemeColors(cfg: {
     textMuted: cfg.textMuted ?? (isDark ? '#788096' : '#8E8E93'),
     border: 'transparent',
     inkBorder: 'transparent',
-    separator: isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(60, 60, 67, 0.09)',
+    separator:
+      cfg.separator ?? (isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(60, 60, 67, 0.09)'),
     primary: cfg.primary,
     primaryDark: cfg.primary,
     primarySoft: hexToRgba(cfg.primary, isDark ? 0.2 : 0.12),
-    success: isDark ? '#30D158' : '#34C759',
-    successSoft: isDark ? 'rgba(48, 209, 88, 0.18)' : 'rgba(52, 199, 89, 0.13)',
-    danger: isDark ? '#FF453A' : '#FF3B30',
-    dangerSoft: isDark ? 'rgba(255, 69, 58, 0.18)' : 'rgba(255, 59, 48, 0.12)',
-    warning: isDark ? '#FF9F0A' : '#FF9500',
-    warningSoft: isDark ? 'rgba(255, 159, 10, 0.18)' : 'rgba(255, 149, 0, 0.13)',
-    info: isDark ? '#0A84FF' : '#007AFF',
-    infoSoft: isDark ? 'rgba(10, 132, 255, 0.18)' : 'rgba(0, 122, 255, 0.12)',
+    success: cfg.success ?? (isDark ? '#30D158' : '#34C759'),
+    successSoft:
+      cfg.successSoft ?? (isDark ? 'rgba(48, 209, 88, 0.18)' : 'rgba(52, 199, 89, 0.13)'),
+    danger: cfg.danger ?? (isDark ? '#FF453A' : '#FF3B30'),
+    dangerSoft:
+      cfg.dangerSoft ?? (isDark ? 'rgba(255, 69, 58, 0.18)' : 'rgba(255, 59, 48, 0.12)'),
+    warning: cfg.warning ?? (isDark ? '#FF9F0A' : '#FF9500'),
+    warningSoft:
+      cfg.warningSoft ?? (isDark ? 'rgba(255, 159, 10, 0.18)' : 'rgba(255, 149, 0, 0.13)'),
+    info: cfg.info ?? (isDark ? '#0A84FF' : '#007AFF'),
+    infoSoft:
+      cfg.infoSoft ?? (isDark ? 'rgba(10, 132, 255, 0.18)' : 'rgba(0, 122, 255, 0.12)'),
     tabBar: isDark ? hexToRgba(cfg.sidebarBg, 0.96) : hexToRgba(cfg.sidebarBg, 0.96),
-    overlay: isDark ? 'rgba(0, 0, 0, 0.65)' : 'rgba(15, 18, 28, 0.36)',
+    overlay: cfg.overlay ?? (isDark ? 'rgba(0, 0, 0, 0.65)' : 'rgba(15, 18, 28, 0.36)'),
   };
 }
 
 /**
- * 2 Signature Unified Themes: OLED Obsidian (Dark) & Lavender Light (Light)
+ * 3 Signature Unified Themes:
+ * 1. OLED Obsidian (Dark)
+ * 2. Lavender Light (Light)
+ * 3. Kem Sáng / Modern Soft Cream (Warm Minimalist Light)
  */
 export const THEME_PRESETS: ThemePreset[] = [
   {
@@ -127,11 +148,42 @@ export const THEME_PRESETS: ThemePreset[] = [
       textMuted: '#8B84A3',
     }),
   },
+  {
+    id: 'warm-cream',
+    name: 'Kem Sáng',
+    isDark: false,
+    accent: '#C66E4E',
+    previewBars: ['#C66E4E', '#32865E', '#CC852B', '#A87C64'],
+    colors: makeThemeColors({
+      isDark: false,
+      isWarm: true,
+      bg: '#F8F5EE',
+      sidebarBg: '#F1ECE2',
+      card: '#FFFEFB',
+      cardAlt: '#EFEAE0',
+      primary: '#C66E4E',
+      text: '#221F1B',
+      textSecondary: '#6A635A',
+      textMuted: '#8F877D',
+      separator: 'rgba(92, 74, 52, 0.11)',
+      success: '#32865E',
+      successSoft: 'rgba(50, 134, 94, 0.13)',
+      danger: '#D44D42',
+      dangerSoft: 'rgba(212, 77, 66, 0.12)',
+      warning: '#CC852B',
+      warningSoft: 'rgba(204, 133, 43, 0.14)',
+      info: '#4A7C9B',
+      infoSoft: 'rgba(74, 124, 155, 0.13)',
+      overlay: 'rgba(34, 28, 22, 0.34)',
+    }),
+  },
 ];
 
 export const ACCENT_SWATCHES = [
   '#6366F1', // Indigo
   '#7C3AED', // Lavender Violet
+  '#C66E4E', // Clay Coral (Warm Cream)
+  '#32865E', // Eucalyptus Sage
   '#38BDF8', // Sky Blue
   '#34D399', // Emerald
   '#F472B6', // Rose Pink
@@ -145,7 +197,7 @@ export function resolveThemeColors(
   accentOverride?: string | null
 ): AppColors {
   const preset =
-    themeId === 'lavender-daylight' ? THEME_PRESETS[1] : THEME_PRESETS[0];
+    THEME_PRESETS.find(p => p.id === themeId) ?? THEME_PRESETS[0];
   const base = preset.colors;
   if (!accentOverride) return base;
   return {
@@ -158,6 +210,7 @@ export function resolveThemeColors(
 
 export const DARK_COLORS: AppColors = THEME_PRESETS[0].colors;
 export const LIGHT_COLORS: AppColors = THEME_PRESETS[1].colors;
+export const CREAM_COLORS: AppColors = THEME_PRESETS[2].colors;
 
 /**
  * Apple HIG SF Pro Typography Scale (400 / 500 / 600 / 700)

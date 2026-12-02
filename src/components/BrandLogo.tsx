@@ -6,18 +6,23 @@ interface BrandLogoProps {
   size?: number;
   style?: StyleProp<ViewStyle>;
   withShadow?: boolean;
+  variant?: 'default' | 'warm';
 }
 
 /**
- * Ultra-lightweight Retina-sharp SVG Quizzz Brand Mark (0 KB image asset decode!).
- * Matches `AnimatedQuizzzLogo` & App Icon geometry pixel-for-pixel.
+ * Retina-sharp 0 KB SVG Quizzz Brand Mark matching the new Warm Cream + Royal Purple + Amber logo:
+ * - Soft cream squircle canvas (#FCF8F0) with warm peach & pastel lilac corner accents
+ * - Dimensional purple Q ring (#7732C6) with deep-indigo inner crescent & rounded pill tail (#481B8C)
+ * - Golden-amber checkmark (#FFAE24) and twin energetic sparks at top-right
  */
 export const BrandLogo = React.memo(function BrandLogo({
   size = 44,
   style,
   withShadow = true,
+  variant = 'default',
 }: BrandLogoProps) {
-  const radius = Math.round(size * 0.26);
+  const radius = Math.round(size * 0.27);
+  const gradId = variant === 'warm' ? 'qRingWarm' : 'qRingDef';
 
   return (
     <View
@@ -26,7 +31,9 @@ export const BrandLogo = React.memo(function BrandLogo({
           width: size,
           height: size,
           borderRadius: radius,
-          backgroundColor: '#5420EB',
+          backgroundColor: '#FCF8F0',
+          borderWidth: StyleSheet.hairlineWidth,
+          borderColor: 'rgba(72, 27, 140, 0.14)',
         },
         withShadow && styles.shadow,
         style,
@@ -42,51 +49,53 @@ export const BrandLogo = React.memo(function BrandLogo({
       >
         <Svg width={size} height={size} viewBox="0 0 200 200">
           <Defs>
-            <LinearGradient id="brandBg" x1="85%" y1="0%" x2="15%" y2="100%">
-              <Stop offset="0%" stopColor="#8035FF" />
-              <Stop offset="55%" stopColor="#5C1EEB" />
-              <Stop offset="100%" stopColor="#4310CC" />
-            </LinearGradient>
-            <LinearGradient id="brandCheck" x1="0%" y1="0%" x2="100%" y2="100%">
-              <Stop offset="0%" stopColor="#FFE94E" />
-              <Stop offset="55%" stopColor="#FFC71C" />
-              <Stop offset="100%" stopColor="#FF9500" />
+            <LinearGradient id={gradId} x1="15%" y1="5%" x2="85%" y2="95%">
+              <Stop offset="0%" stopColor="#893CE0" />
+              <Stop offset="60%" stopColor="#722BC0" />
+              <Stop offset="100%" stopColor="#581EA2" />
             </LinearGradient>
           </Defs>
 
-          <Rect x="0" y="0" width="200" height="200" fill="url(#brandBg)" />
-          <Path d="M 0 0 L 76 0 C 70 46, 26 42, 0 88 Z" fill="#A563FF" opacity="0.46" />
-          <Path d="M 200 96 C 166 108, 152 146, 160 200 L 200 200 Z" fill="#8B48FF" opacity="0.42" />
-          <Path d="M 106 200 C 128 176, 168 172, 192 200 Z" fill="#7A38FF" opacity="0.52" />
+          {/* Warm Cream Canvas + Organic Peach & Lilac Corner Waves */}
+          <Rect x="0" y="0" width="200" height="200" fill="#FCF8F0" />
+          <Path d="M 0 0 L 88 0 C 82 48, 36 44, 0 96 Z" fill="#FDE2BE" />
+          <Path d="M 200 104 C 166 116, 152 152, 114 200 L 200 200 Z" fill="#E5D4F8" />
 
-          {/* White Q Ring + Tail */}
-          <Circle cx="96" cy="96" r="44" stroke="rgba(35, 8, 118, 0.22)" strokeWidth="23" fill="none" />
-          <Circle cx="96" cy="93" r="44" stroke="#FFFFFF" strokeWidth="23" fill="none" />
-          <Path d="M 118 119 L 143 140" stroke="#4814D3" strokeWidth="29" strokeLinecap="round" opacity="0.5" />
-          <Path d="M 118 119 L 143 140" stroke="#FFFFFF" strokeWidth="22" strokeLinecap="round" />
-
-          {/* Golden Checkmark */}
+          {/* Dimensional Purple Q Ring */}
+          <Circle cx="97" cy="100" r="48" stroke={`url(#${gradId})`} strokeWidth="26" fill="none" />
+          {/* Deep Royal-Indigo Inner Shadow Crescent (bottom-left sweep) */}
           <Path
-            d="M 78 96 L 94 111 L 119 84"
-            stroke="rgba(35, 8, 118, 0.22)"
-            strokeWidth="16"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            fill="none"
+            d="M 94 52 C 58 55, 42 84, 52 119 C 61 146, 94 156, 120 143 C 92 146, 70 130, 68 103 C 66 76, 79 59, 98 54 Z"
+            fill="#481B8C"
           />
+
+          {/* Chunky Rounded Q Tail Pill */}
           <Path
-            d="M 78 93 L 94 108 L 119 81"
-            stroke="url(#brandCheck)"
+            d="M 118 118 L 143 139"
+            stroke="#481B8C"
+            strokeWidth="26"
+            strokeLinecap="round"
+          />
+
+          {/* Golden-Amber Rounded Checkmark inside Q */}
+          <Path
+            d="M 81 101 L 94 114 L 116 90"
+            stroke="#FFAE24"
             strokeWidth="15.5"
             strokeLinecap="round"
             strokeLinejoin="round"
             fill="none"
           />
 
-          {/* 3 Golden Spark Rays */}
-          <Path d="M 145 50 L 151 31 C 153 26, 162 28, 160 34 L 151 52 C 149 55, 144 53, 145 50 Z" fill="#FFD538" />
-          <Path d="M 157 62 L 173 47 C 177 43, 184 50, 179 55 L 162 67 C 158 69, 154 65, 157 62 Z" fill="#FFC722" />
-          <Path d="M 161 76 L 177 73 C 182 73, 182 82, 177 82 L 161 80 C 158 80, 158 76, 161 76 Z" fill="#FFB314" />
+          {/* Twin Golden-Amber Spark Droplets (top-right) */}
+          <Path
+            d="M 142 56 L 148 34 C 150 28, 160 30, 158 37 L 149 58 C 147 61, 141 59, 142 56 Z"
+            fill="#FFAE24"
+          />
+          <Path
+            d="M 156 67 L 173 53 C 178 49, 185 57, 179 62 L 161 73 C 157 75, 153 70, 156 67 Z"
+            fill="#FFAE24"
+          />
         </Svg>
       </View>
     </View>
@@ -95,9 +104,9 @@ export const BrandLogo = React.memo(function BrandLogo({
 
 const styles = StyleSheet.create({
   shadow: {
-    shadowColor: '#5420EB',
+    shadowColor: '#481B8C',
     shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.24,
+    shadowOpacity: 0.18,
     shadowRadius: 16,
     elevation: 6,
   },

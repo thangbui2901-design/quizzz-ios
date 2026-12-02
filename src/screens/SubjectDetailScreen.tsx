@@ -12,7 +12,8 @@ import {
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { BlurView } from 'expo-blur';
-import Ionicons from '@expo/vector-icons/Ionicons';
+import Ionicons from '../components/AppIcon';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Subject, Quiz, Question, QuizAttempt, QuestionGroup } from '../types';
 import {
   AppColors,
@@ -37,6 +38,7 @@ import {
 } from '../components/AnimatedPrimitives';
 import { SpotlightCard, HoverPillButton } from '../components/LuxuryPrimitives';
 import { ActionSheetModal } from '../components/ActionSheetModal';
+import { computeSrsPriority } from '../utils/spacedRepetition';
 import {
   generateId,
   isQuestionReady,
@@ -90,10 +92,13 @@ export function SubjectDetailScreen({
   showToast,
 }: SubjectDetailScreenProps) {
   const { isTablet } = useResponsive();
+  const insets = useSafeAreaInsets();
   const [launchMode, setLaunchMode] = useState<'practice' | 'exam'>('practice');
   const [mixOpen, setMixOpen] = useState(false);
   const [selectedMixIds, setSelectedMixIds] = useState<string[]>([]);
-  const [mixCountText, setMixCountText] = useState('30');
+  const [mixCountText, setMixCountText] = useState('40');
+  const [mixTimeMinutes, setMixTimeMinutes] = useState<number>(0); // 0 = auto
+  const [mixStrategy, setMixStrategy] = useState<'random' | 'smart_weak'>('random');
   const [mixMode, setMixMode] = useState<'practice' | 'exam'>('exam');
   const [actionQuiz, setActionQuiz] = useState<Quiz | null>(null);
   const [confirmDeleteQuiz, setConfirmDeleteQuiz] = useState<Quiz | null>(null);
@@ -203,14 +208,31 @@ export function SubjectDetailScreen({
     }
 
     const desired = Math.max(1, Math.min(pool.length, parseInt(mixCountText, 10) || pool.length));
-    const chosen = shuffleArray(pool).slice(0, desired);
+    const chosen =
+      mixStrategy === 'smart_weak'
+        ? (() => {
+            const now = Date.now();
+            const ranked = [...pool].sort((a, b) => {
+              const pDiff = computeSrsPriority(b, now) - computeSrsPriority(a, now);
+              if (pDiff !== 0) return pDiff;
+              return (a.correctStreak || 0) - (b.correctStreak || 0);
+            });
+            return shuffleArray(ranked.slice(0, desired));
+          })()
+        : shuffleArray(pool).slice(0, desired);
+
+    const resolvedTime =
+      mixTimeMinutes > 0 ? mixTimeMinutes : Math.max(10, Math.ceil(chosen.length * 0.8));
 
     const virtualQuiz: Quiz = {
       id: generateId(),
       subjectId: subject.id,
-      title: `Đề trộn tổng hợp — ${subject.name} (${chosen.length} câu)`,
-      description: `Trộn ngẫu nhiên từ ${pickedQuizzes.length} bộ đề.`,
-      timeLimitMinutes: Math.max(10, Math.ceil(chosen.length * 0.8)),
+      title: `Thi thử tổng hợp — ${subject.name} (${chosen.length} câu)`,
+      description:
+        mixStrategy === 'smart_weak'
+          ? `Ưu tiên câu hay sai & chưa thuộc từ ${pickedQuizzes.length} bộ đề.`
+          : `Trộn ngẫu nhiên từ ${pickedQuizzes.length} bộ đề.`,
+      timeLimitMinutes: resolvedTime,
       defaultMode: mixMode,
       shuffleQuestions: false,
       shuffleOptions: true,
@@ -266,9 +288,12 @@ export function SubjectDetailScreen({
   return (
     <ScrollView
       style={{ flex: 1, backgroundColor: 'transparent' }}
+      contentInsetAdjustmentBehavior="never"
       contentContainerStyle={[
         styles.container,
         {
+          paddingTop: insets.top + 14,
+          paddingBottom: Math.max(insets.bottom + 124, 142),
           paddingHorizontal: isTablet ? 36 : 18,
           maxWidth: 1080,
           alignSelf: 'center',
@@ -306,7 +331,7 @@ export function SubjectDetailScreen({
             />
           </HoverPillButton>
 
-          {subjectQuizzes.length > 1 && (
+          {totalQuestions >= 5 && (
             <HoverPillButton
               colors={colors}
               variant="glass"
@@ -314,7 +339,9 @@ export function SubjectDetailScreen({
               contentStyle={styles.secondaryPill}
             >
               <Ionicons name="shuffle-outline" size={15} color={colors.text} />
-              <Text style={{ fontSize: 13, fontWeight: '600', color: colors.text }}>Trộn đề</Text>
+              <Text style={{ fontSize: 13, fontWeight: '600', color: colors.text }}>
+                Thi thử trộn
+              </Text>
             </HoverPillButton>
           )}
 
@@ -868,7 +895,7 @@ export function SubjectDetailScreen({
             ]}
           >
             <View style={styles.spaceBetween}>
-              <Text style={[TYPO.title3, { color: colors.text }]}>Trộn đề tổng hợp</Text>
+              <Text style={[TYPO.title3, { color: colors.text }]}>Thi thử tổng hợp đa chương</Text>
               <BouncePressable
                 onPress={() => setMixOpen(false)}
                 contentStyle={[styles.smallIconBtn, { backgroundColor: colors.cardAlt }]}
@@ -878,9 +905,9 @@ export function SubjectDetailScreen({
             </View>
 
             <Text style={{ fontSize: 12.5, fontWeight: '500', color: colors.textSecondary }}>
-              Chọn các bộ đề muốn trộn:
+              Chọn chương / bộ đề nguồn:
             </Text>
-            <ScrollView style={{ maxHeight: 190 }} contentContainerStyle={{ gap: 8 }}>
+            <ScrollView style={{ maxHeight: 155 }} contentContainerStyle={{ gap: 7 }}>
               {subjectQuizzes.map(qz => {
                 const checked = selectedMixIds.includes(qz.id);
                 return (
@@ -911,44 +938,153 @@ export function SubjectDetailScreen({
               })}
             </ScrollView>
 
-            <View style={{ flexDirection: 'row', gap: 12 }}>
-              <View style={{ flex: 1, gap: 6 }}>
+            {/* Quick question count presets */}
+            <View style={{ gap: 6 }}>
+              <View style={styles.spaceBetween}>
                 <Text style={{ fontSize: 12, fontWeight: '500', color: colors.textSecondary }}>
                   Số lượng câu
                 </Text>
-                <TextInput
-                  value={mixCountText}
-                  onChangeText={setMixCountText}
-                  keyboardType="number-pad"
-                  style={[styles.input, { backgroundColor: colors.cardAlt, color: colors.text }]}
-                />
+                <View style={{ flexDirection: 'row', gap: 5 }}>
+                  {[20, 40, 50, 60].map(preset => {
+                    const active = mixCountText === String(preset);
+                    return (
+                      <Pressable
+                        key={preset}
+                        onPress={() => setMixCountText(String(preset))}
+                        style={{
+                          paddingHorizontal: 9,
+                          paddingVertical: 3,
+                          borderRadius: 999,
+                          backgroundColor: active ? colors.primary : colors.cardAlt,
+                        }}
+                      >
+                        <Text
+                          style={{
+                            fontSize: 11.5,
+                            fontWeight: '600',
+                            color: active ? '#FFFFFF' : colors.textSecondary,
+                          }}
+                        >
+                          {preset}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
               </View>
-              <View style={{ flex: 1, gap: 6 }}>
-                <Text style={{ fontSize: 12, fontWeight: '500', color: colors.textSecondary }}>
-                  Chế độ
-                </Text>
-                <View style={{ flexDirection: 'row', gap: 6 }}>
-                  {(['practice', 'exam'] as const).map(m => (
-                    <HoverPillButton
-                      key={m}
-                      colors={colors}
-                      variant={mixMode === m ? 'primary' : 'subtle'}
-                      onPress={() => setMixMode(m)}
-                      style={{ flex: 1 }}
-                      contentStyle={{ height: 42 }}
+              <TextInput
+                value={mixCountText}
+                onChangeText={setMixCountText}
+                keyboardType="number-pad"
+                placeholder="Nhập số câu..."
+                placeholderTextColor={colors.textMuted}
+                style={[styles.input, { backgroundColor: colors.cardAlt, color: colors.text }]}
+              />
+            </View>
+
+            {/* Time limit presets */}
+            <View style={{ gap: 6 }}>
+              <Text style={{ fontSize: 12, fontWeight: '500', color: colors.textSecondary }}>
+                Thời gian làm bài
+              </Text>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                {[
+                  { mins: 0, label: 'Tự động' },
+                  { mins: 15, label: '15 phút' },
+                  { mins: 30, label: '30 phút' },
+                  { mins: 45, label: '45 phút' },
+                  { mins: 60, label: '60 phút' },
+                ].map(opt => {
+                  const active = mixTimeMinutes === opt.mins;
+                  return (
+                    <Pressable
+                      key={opt.mins}
+                      onPress={() => setMixTimeMinutes(opt.mins)}
+                      style={{
+                        paddingHorizontal: 11,
+                        paddingVertical: 6,
+                        borderRadius: 999,
+                        backgroundColor: active ? colors.primarySoft : colors.cardAlt,
+                        borderWidth: 1,
+                        borderColor: active ? colors.primary : 'transparent',
+                      }}
                     >
                       <Text
                         style={{
-                          fontSize: 12.5,
+                          fontSize: 12,
                           fontWeight: '600',
-                          color: mixMode === m ? '#FFFFFF' : colors.textSecondary,
+                          color: active ? colors.primary : colors.textSecondary,
                         }}
                       >
-                        {m === 'practice' ? 'Luyện tập' : 'Thi thử'}
+                        {opt.label}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            </View>
+
+            {/* Strategy + Mode row */}
+            <View style={{ flexDirection: 'row', gap: 10 }}>
+              <View style={{ flex: 1, gap: 6 }}>
+                <Text style={{ fontSize: 12, fontWeight: '500', color: colors.textSecondary }}>
+                  Chiến lược chọn câu
+                </Text>
+                <View style={{ flexDirection: 'row', gap: 6 }}>
+                  {(
+                    [
+                      { id: 'random', label: 'Ngẫu nhiên' },
+                      { id: 'smart_weak', label: 'Ưu tiên yếu' },
+                    ] as const
+                  ).map(st => (
+                    <HoverPillButton
+                      key={st.id}
+                      colors={colors}
+                      variant={mixStrategy === st.id ? 'primary' : 'subtle'}
+                      onPress={() => setMixStrategy(st.id)}
+                      style={{ flex: 1 }}
+                      contentStyle={{ height: 38 }}
+                    >
+                      <Text
+                        style={{
+                          fontSize: 12,
+                          fontWeight: '600',
+                          color: mixStrategy === st.id ? '#FFFFFF' : colors.textSecondary,
+                        }}
+                      >
+                        {st.label}
                       </Text>
                     </HoverPillButton>
                   ))}
                 </View>
+              </View>
+            </View>
+
+            <View style={{ gap: 6 }}>
+              <Text style={{ fontSize: 12, fontWeight: '500', color: colors.textSecondary }}>
+                Chế độ thi
+              </Text>
+              <View style={{ flexDirection: 'row', gap: 8 }}>
+                {(['exam', 'practice'] as const).map(m => (
+                  <HoverPillButton
+                    key={m}
+                    colors={colors}
+                    variant={mixMode === m ? 'primary' : 'subtle'}
+                    onPress={() => setMixMode(m)}
+                    style={{ flex: 1 }}
+                    contentStyle={{ height: 40 }}
+                  >
+                    <Text
+                      style={{
+                        fontSize: 12.5,
+                        fontWeight: '600',
+                        color: mixMode === m ? '#FFFFFF' : colors.textSecondary,
+                      }}
+                    >
+                      {m === 'exam' ? 'Thi thử (ẩn đáp án)' : 'Luyện tập'}
+                    </Text>
+                  </HoverPillButton>
+                ))}
               </View>
             </View>
 
@@ -969,7 +1105,7 @@ export function SubjectDetailScreen({
               >
                 <Ionicons name="play" size={14} color="#FFFFFF" />
                 <Text style={{ fontSize: 13, fontWeight: '600', color: '#FFFFFF' }}>
-                  Bắt đầu trộn
+                  Bắt đầu thi
                 </Text>
               </HoverPillButton>
             </View>

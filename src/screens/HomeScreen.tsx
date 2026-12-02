@@ -11,7 +11,8 @@ import {
   ViewStyle,
 } from 'react-native';
 import Svg, { Circle, Defs, LinearGradient as SvgLinearGradient, Stop } from 'react-native-svg';
-import Ionicons from '@expo/vector-icons/Ionicons';
+import Ionicons from '../components/AppIcon';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Subject, Quiz, Question, QuizAttempt, AppSettings, ExamDraft } from '../types';
 import {
   AppColors,
@@ -53,6 +54,7 @@ interface HomeScreenProps {
   settings: AppSettings;
   examDraft?: ExamDraft | null;
   colors: AppColors;
+  revealTrigger?: number;
   onSelectSubject: (subjectId: string, bookLaunch?: BookOpenLaunchPayload) => void;
   onResumeDraft?: () => void;
   onDiscardDraft?: () => void;
@@ -159,17 +161,31 @@ function GradientActivityRing({
           strokeWidth={strokeWidth}
           fill="none"
         />
-        <AnimatedCircle
-          cx={size / 2}
-          cy={size / 2}
-          r={radius}
-          stroke="url(#ringGrad)"
-          strokeWidth={strokeWidth}
-          strokeDasharray={`${circumference} ${circumference}`}
-          strokeDashoffset={animatedOffset}
-          strokeLinecap="round"
-          fill="none"
-        />
+        {Platform.OS === 'web' ? (
+          <Circle
+            cx={size / 2}
+            cy={size / 2}
+            r={radius}
+            stroke="url(#ringGrad)"
+            strokeWidth={strokeWidth}
+            strokeDasharray={`${circumference} ${circumference}`}
+            strokeDashoffset={circumference * (1 - clamped / 100)}
+            strokeLinecap="round"
+            fill="none"
+          />
+        ) : (
+          <AnimatedCircle
+            cx={size / 2}
+            cy={size / 2}
+            r={radius}
+            stroke="url(#ringGrad)"
+            strokeWidth={strokeWidth}
+            strokeDasharray={`${circumference} ${circumference}`}
+            strokeDashoffset={animatedOffset}
+            strokeLinecap="round"
+            fill="none"
+          />
+        )}
       </Svg>
       <Text
         style={{
@@ -187,6 +203,82 @@ function GradientActivityRing({
   );
 }
 
+/**
+ * GPU-native staggered spring pop-up wrapper for HomeScreen cards after Welcome Splash.
+ * Uses a fixed transform array `[{ translateY }, { scale }]` for 100% iOS Fabric safety.
+ */
+function PopUpCardReveal({
+  children,
+  delay = 0,
+  offsetY = 26,
+  revealTrigger = 1,
+  style,
+}: {
+  children: React.ReactNode;
+  delay?: number;
+  offsetY?: number;
+  revealTrigger?: number;
+  style?: ViewStyle;
+}) {
+  const opacity = useRef(new Animated.Value(0)).current;
+  const translateY = useRef(new Animated.Value(offsetY)).current;
+  const scale = useRef(new Animated.Value(0.93)).current;
+
+  useEffect(() => {
+    if (revealTrigger <= 0) {
+      opacity.setValue(0);
+      translateY.setValue(offsetY);
+      scale.setValue(0.93);
+      return;
+    }
+
+    opacity.setValue(0);
+    translateY.setValue(offsetY);
+    scale.setValue(0.93);
+
+    const anim = Animated.sequence([
+      Animated.delay(delay),
+      Animated.parallel([
+        Animated.timing(opacity, {
+          toValue: 1,
+          duration: 240,
+          easing: Easing.out(Easing.cubic),
+          useNativeDriver: true,
+        }),
+        Animated.spring(translateY, {
+          toValue: 0,
+          speed: 16,
+          bounciness: 8,
+          useNativeDriver: true,
+        }),
+        Animated.spring(scale, {
+          toValue: 1,
+          speed: 16,
+          bounciness: 8,
+          useNativeDriver: true,
+        }),
+      ]),
+    ]);
+
+    anim.start();
+    return () => anim.stop();
+  }, [revealTrigger, delay, offsetY]);
+
+  return (
+    <Animated.View
+      style={[
+        style,
+        {
+          opacity,
+          transform: [{ translateY }, { scale }],
+        },
+      ]}
+    >
+      {children}
+    </Animated.View>
+  );
+}
+
 export function HomeScreen({
   subjects,
   quizzes,
@@ -194,6 +286,7 @@ export function HomeScreen({
   settings,
   examDraft,
   colors,
+  revealTrigger = 1,
   onSelectSubject,
   onResumeDraft,
   onDiscardDraft,
@@ -208,6 +301,7 @@ export function HomeScreen({
   showToast,
 }: HomeScreenProps) {
   const { isTablet, isLargeTablet } = useResponsive();
+  const insets = useSafeAreaInsets();
   const [modalOpen, setModalOpen] = useState(false);
   const [editingSubject, setEditingSubject] = useState<Subject | null>(null);
   const [nameInput, setNameInput] = useState('');
@@ -501,9 +595,12 @@ export function HomeScreen({
   return (
     <ScrollView
       style={{ flex: 1, backgroundColor: 'transparent' }}
+      contentInsetAdjustmentBehavior="never"
       contentContainerStyle={[
         styles.container,
         {
+          paddingTop: insets.top + 14,
+          paddingBottom: Math.max(insets.bottom + 124, 142),
           paddingHorizontal: isTablet ? 36 : 18,
           maxWidth: 1180,
           alignSelf: 'center',
@@ -597,68 +694,76 @@ export function HomeScreen({
 
       {/* Auto-Saved Resume Exam Draft Banner */}
       {examDraft && onResumeDraft && (
-        <SpotlightCard
-          colors={colors}
-          accentColor={colors.primary}
-          ambientCorner
-          onPress={onResumeDraft}
-          contentStyle={styles.resumeDraftCard}
-        >
-          <View style={[styles.resumeIconBox, { backgroundColor: colors.primarySoft }]}>
-            <Ionicons name="play-circle" size={22} color={colors.primary} />
-          </View>
-          <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-            <Text style={{ fontSize: 11, fontWeight: '700', color: colors.primary, letterSpacing: 0.4 }}>
-              TIẾP TỤC BÀI LÀM DỞ
-            </Text>
-            <Text style={{ fontSize: 14.5, fontWeight: '600', color: colors.text }} numberOfLines={1}>
-              {examDraft.session.quiz.title}
-            </Text>
-            <Text style={{ fontSize: 12, color: colors.textMuted }} numberOfLines={1}>
-              Câu {examDraft.currentIndex + 1}/{examDraft.session.questions.length} · Đã trả lời{' '}
-              {Object.values(examDraft.answers).filter(v => v !== null && v !== '').length} câu
-            </Text>
-          </View>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-            <HoverPillButton
-              colors={colors}
-              variant="primary"
-              onPress={onResumeDraft}
-              contentStyle={{ paddingHorizontal: 14, height: 34, gap: 5 }}
-            >
-              <Ionicons name="play" size={12} color="#FFFFFF" />
-              <Text style={{ fontSize: 12.5, fontWeight: '600', color: '#FFFFFF' }}>Tiếp tục</Text>
-            </HoverPillButton>
-            {onDiscardDraft && (
-              <Pressable
-                hitSlop={8}
-                onPress={e => {
-                  e?.stopPropagation?.();
-                  haptics.playSelect();
-                  onDiscardDraft();
-                }}
-                style={[styles.ellipsisBtn, { backgroundColor: colors.cardAlt }]}
+        <PopUpCardReveal delay={40} offsetY={20} revealTrigger={revealTrigger}>
+          <SpotlightCard
+            colors={colors}
+            accentColor={colors.primary}
+            ambientCorner
+            onPress={onResumeDraft}
+            contentStyle={styles.resumeDraftCard}
+          >
+            <View style={[styles.resumeIconBox, { backgroundColor: colors.primarySoft }]}>
+              <Ionicons name="play-circle" size={22} color={colors.primary} />
+            </View>
+            <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+              <Text style={{ fontSize: 11, fontWeight: '700', color: colors.primary, letterSpacing: 0.4 }}>
+                TIẾP TỤC BÀI LÀM DỞ
+              </Text>
+              <Text style={{ fontSize: 14.5, fontWeight: '600', color: colors.text }} numberOfLines={1}>
+                {examDraft.session.quiz.title}
+              </Text>
+              <Text style={{ fontSize: 12, color: colors.textMuted }} numberOfLines={1}>
+                Câu {examDraft.currentIndex + 1}/{examDraft.session.questions.length} · Đã trả lời{' '}
+                {Object.values(examDraft.answers).filter(v => v !== null && v !== '').length} câu
+              </Text>
+            </View>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+              <HoverPillButton
+                colors={colors}
+                variant="primary"
+                onPress={onResumeDraft}
+                contentStyle={{ paddingHorizontal: 14, height: 34, gap: 5 }}
               >
-                <Ionicons name="close" size={14} color={colors.textMuted} />
-              </Pressable>
-            )}
-          </View>
-        </SpotlightCard>
+                <Ionicons name="play" size={12} color="#FFFFFF" />
+                <Text style={{ fontSize: 12.5, fontWeight: '600', color: '#FFFFFF' }}>Tiếp tục</Text>
+              </HoverPillButton>
+              {onDiscardDraft && (
+                <Pressable
+                  hitSlop={8}
+                  onPress={e => {
+                    e?.stopPropagation?.();
+                    haptics.playSelect();
+                    onDiscardDraft();
+                  }}
+                  style={[styles.ellipsisBtn, { backgroundColor: colors.cardAlt }]}
+                >
+                  <Ionicons name="close" size={14} color={colors.textMuted} />
+                </Pressable>
+              )}
+            </View>
+          </SpotlightCard>
+        </PopUpCardReveal>
       )}
 
       {/* ZONE 1: Balanced 2-Column Bento Hero */}
       <View style={[styles.bentoRow, !isTablet && { flexDirection: 'column' }]}>
-        <SpotlightCard
-          colors={colors}
-          accentColor={stats.goalPercent >= 100 ? colors.success : colors.primary}
-          ambientCorner
-          hoverLift={false}
+        <PopUpCardReveal
+          delay={65}
+          offsetY={26}
+          revealTrigger={revealTrigger}
           style={isTablet ? { flex: 1.25 } : undefined}
-          contentStyle={[
-            styles.bentoHeroLeft,
-            { borderTopWidth: 1, borderTopColor: topRimHighlight },
-          ]}
         >
+          <SpotlightCard
+            colors={colors}
+            accentColor={stats.goalPercent >= 100 ? colors.success : colors.primary}
+            ambientCorner
+            hoverLift={false}
+            style={{ flex: 1 }}
+            contentStyle={[
+              styles.bentoHeroLeft,
+              { borderTopWidth: 1, borderTopColor: topRimHighlight },
+            ]}
+          >
           <View style={styles.heroMainRow}>
             <GradientActivityRing
               percent={stats.goalPercent}
@@ -747,19 +852,26 @@ export function HomeScreen({
               </HoverPillButton>
             )}
           </View>
-        </SpotlightCard>
+          </SpotlightCard>
+        </PopUpCardReveal>
 
-        <SpotlightCard
-          colors={colors}
-          accentColor={colors.info}
-          ambientCorner
-          hoverLift={false}
+        <PopUpCardReveal
+          delay={135}
+          offsetY={26}
+          revealTrigger={revealTrigger}
           style={isTablet ? { flex: 1 } : undefined}
-          contentStyle={[
-            styles.bentoHeroRight,
-            { borderTopWidth: 1, borderTopColor: topRimHighlight },
-          ]}
         >
+          <SpotlightCard
+            colors={colors}
+            accentColor={colors.info}
+            ambientCorner
+            hoverLift={false}
+            style={{ flex: 1 }}
+            contentStyle={[
+              styles.bentoHeroRight,
+              { borderTopWidth: 1, borderTopColor: topRimHighlight },
+            ]}
+          >
           <View style={styles.spaceBetween}>
             <Text style={[styles.cardEyebrow, { color: colors.textMuted }]}>
               NHỊP HỌC 7 NGÀY
@@ -856,7 +968,8 @@ export function HomeScreen({
               </Text>
             </View>
           </View>
-        </SpotlightCard>
+          </SpotlightCard>
+        </PopUpCardReveal>
       </View>
 
       {/* ZONE 2: Unified Môn học + Lịch thi & KPI (Single Primary Card Row — Zero Redundancy!) */}
@@ -917,13 +1030,19 @@ export function HomeScreen({
           </SpotlightCard>
         ) : (
           <View style={[styles.bookshelfGrid, { gap: isTablet ? 16 : 12, rowGap: isTablet ? 18 : 14 }]}>
-            {subjects.map(sub => {
+            {subjects.map((sub, idx) => {
               const subQuizzes = quizzes.filter(q => q.subjectId === sub.id);
               const kpi = subjectKpiMap[sub.id];
               const avgScore = subjectAvgScoreMap[sub.id];
 
               return (
-                <View key={sub.id} style={{ width: bookWidth }}>
+                <PopUpCardReveal
+                  key={sub.id}
+                  delay={210 + Math.min(idx, 6) * 65}
+                  offsetY={30}
+                  revealTrigger={revealTrigger}
+                  style={{ width: bookWidth }}
+                >
                   <SubjectBookCard
                     subject={sub}
                     quizCount={subQuizzes.length}
@@ -941,42 +1060,48 @@ export function HomeScreen({
                     onPressSchedule={() => openScheduleForSubject(sub)}
                     onPressLaunchKpi={() => handleLaunchSubjectKpi(sub)}
                   />
-                </View>
+                </PopUpCardReveal>
               );
             })}
 
-            <View style={{ width: bookWidth }}>
+            <PopUpCardReveal
+              delay={210 + Math.min(subjects.length, 6) * 65}
+              offsetY={30}
+              revealTrigger={revealTrigger}
+              style={{ width: bookWidth }}
+            >
               <AddSubjectBookGhost
                 colors={colors}
                 compact={!isTablet}
                 onPress={openCreateModal}
               />
-            </View>
+            </PopUpCardReveal>
           </View>
         )}
       </View>
 
       {/* ZONE 3: Single Sleek iOS Grouped List — Làm gần đây (Contrasts cleanly with cards above!) */}
       {recentQuizzes.length > 0 && (
-        <View style={{ gap: 10 }}>
-          <View style={styles.spaceBetween}>
-            <Text style={[TYPO.title2, { color: colors.text }]}>Làm gần đây</Text>
-            <Text style={{ fontSize: 12, color: colors.textMuted }}>
-              Chạm để ôn ngay
-            </Text>
-          </View>
+        <PopUpCardReveal delay={330} offsetY={26} revealTrigger={revealTrigger}>
+          <View style={{ gap: 10 }}>
+            <View style={styles.spaceBetween}>
+              <Text style={[TYPO.title2, { color: colors.text }]}>Làm gần đây</Text>
+              <Text style={{ fontSize: 12, color: colors.textMuted }}>
+                Chạm để ôn ngay
+              </Text>
+            </View>
 
-          <View
-            style={[
-              styles.groupedListCard,
-              {
-                backgroundColor: colors.card,
-                borderColor: colors.border,
-                borderTopColor: topRimHighlight,
-              },
-              softShadow(colors.isDark, 'sm'),
-            ]}
-          >
+            <View
+              style={[
+                styles.groupedListCard,
+                {
+                  backgroundColor: colors.card,
+                  borderColor: colors.border,
+                  borderTopColor: topRimHighlight,
+                },
+                softShadow(colors.isDark, 'sm'),
+              ]}
+            >
             {recentQuizzes.map(({ quiz, subject, lastAttempt, timestamp }, idx) => {
               const accent = subject?.color || colors.primary;
               const scoreColor =
@@ -1079,8 +1204,9 @@ export function HomeScreen({
                 </React.Fragment>
               );
             })}
+            </View>
           </View>
-        </View>
+        </PopUpCardReveal>
       )}
 
       {/* Interactive Exam Schedule Calendar Modal */}

@@ -1,7 +1,16 @@
 import React, { useState, useMemo, useEffect, useRef } from 'react';
-import { View, Text, ScrollView, Animated, Easing, StyleSheet } from 'react-native';
+import {
+  View,
+  Text,
+  ScrollView,
+  ActivityIndicator,
+  Animated,
+  Easing,
+  Platform,
+  StyleSheet,
+} from 'react-native';
 import Svg, { Circle, Defs, LinearGradient as SvgLinearGradient, Stop } from 'react-native-svg';
-import Ionicons from '@expo/vector-icons/Ionicons';
+import Ionicons from '../components/AppIcon';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { QuizAttempt, Quiz, Question } from '../types';
 import { AppColors, TYPO, useResponsive } from '../theme/theme';
@@ -11,6 +20,8 @@ import { FadeInSlide } from '../components/AnimatedPrimitives';
 import { SpotlightCard, HoverPillButton } from '../components/LuxuryPrimitives';
 import { haptics } from '../utils/haptics';
 import { soundEffects } from '../utils/soundEffects';
+import { geminiAiService } from '../services/geminiAi';
+import { AiTutorModal, AiTutorContext, FormattedProse } from '../components/AiTutorModal';
 
 const AnimatedCircle = Animated.createAnimatedComponent(Circle);
 
@@ -187,17 +198,31 @@ function ScoreRing({
           strokeWidth={strokeWidth}
           fill="none"
         />
-        <AnimatedCircle
-          cx={size / 2}
-          cy={size / 2}
-          r={radius}
-          stroke="url(#scoreRingGrad)"
-          strokeWidth={strokeWidth}
-          strokeDasharray={`${circumference} ${circumference}`}
-          strokeDashoffset={animatedOffset}
-          strokeLinecap="round"
-          fill="none"
-        />
+        {Platform.OS === 'web' ? (
+          <Circle
+            cx={size / 2}
+            cy={size / 2}
+            r={radius}
+            stroke="url(#scoreRingGrad)"
+            strokeWidth={strokeWidth}
+            strokeDasharray={`${circumference} ${circumference}`}
+            strokeDashoffset={circumference * (1 - displayPct / 100)}
+            strokeLinecap="round"
+            fill="none"
+          />
+        ) : (
+          <AnimatedCircle
+            cx={size / 2}
+            cy={size / 2}
+            r={radius}
+            stroke="url(#scoreRingGrad)"
+            strokeWidth={strokeWidth}
+            strokeDasharray={`${circumference} ${circumference}`}
+            strokeDashoffset={animatedOffset}
+            strokeLinecap="round"
+            fill="none"
+          />
+        )}
       </Svg>
       <View style={{ position: 'absolute', alignItems: 'center' }}>
         <Text
@@ -229,7 +254,48 @@ export function ResultScreen({
   const { isTablet } = useResponsive();
   const [filter, setFilter] = useState<'all' | 'wrong' | 'correct' | 'bookmarked'>('all');
   const [displayScore, setDisplayScore] = useState(0);
+  const [tutorContext, setTutorContext] = useState<AiTutorContext | null>(null);
+  const [coachText, setCoachText] = useState('');
+  const [coachLoading, setCoachLoading] = useState(false);
+  const [coachError, setCoachError] = useState('');
   const scoreAnim = useRef(new Animated.Value(0)).current;
+
+  const handleOpenAiTutor = (q: Question, qNumber: number, userAns: string | null) => {
+    haptics.playSelect();
+    setTutorContext({
+      question: q,
+      questionNumber: qNumber,
+      userAnswer: userAns,
+      subjectName: attempt.quizTitle,
+      canSaveExplanation: false,
+    });
+  };
+
+  const handleRunStudyCoach = async () => {
+    if (coachLoading) return;
+    setCoachLoading(true);
+    setCoachError('');
+    setCoachText('');
+    haptics.playSelect();
+    try {
+      const full = await geminiAiService.streamStudyCoachDiagnosis({
+        attempt,
+        quiz,
+        wrongQuestions,
+        slowestQuestions,
+        onChunk: (_delta, text) => {
+          setCoachText(text);
+        },
+      });
+      setCoachText(full);
+      haptics.playCorrect();
+    } catch (err: unknown) {
+      setCoachError(err instanceof Error ? err.message : 'Không thể phân tích bài thi lúc này.');
+      haptics.playWrong();
+    } finally {
+      setCoachLoading(false);
+    }
+  };
 
   useEffect(() => {
     scoreAnim.setValue(0);
@@ -255,6 +321,21 @@ export function ResultScreen({
       return !ans || !evaluateQuestionAnswer(q, ans);
     });
   }, [quiz.questions, attempt.answers]);
+
+  const slowestQuestions = useMemo(() => {
+    const times = attempt.questionTimes;
+    if (!times) return [];
+    return quiz.questions
+      .map((q, idx) => ({
+        q,
+        index: idx + 1,
+        seconds: times[q.id] || 0,
+        isCorrect: Boolean(attempt.answers[q.id] && evaluateQuestionAnswer(q, attempt.answers[q.id])),
+      }))
+      .filter(item => item.seconds >= 3)
+      .sort((a, b) => b.seconds - a.seconds)
+      .slice(0, 3);
+  }, [quiz.questions, attempt.questionTimes, attempt.answers]);
 
   const filteredQuestions = useMemo(() => {
     return quiz.questions
@@ -307,13 +388,15 @@ export function ResultScreen({
   ];
 
   return (
-    <View style={[styles.root, { backgroundColor: colors.bg, paddingTop: insets.top }]}>
+    <View style={[styles.root, { backgroundColor: colors.bg }]}>
       {attempt.accuracyPercent >= 80 && <ConfettiBurst />}
       <ScrollView
         style={{ flex: 1 }}
+        contentInsetAdjustmentBehavior="never"
         contentContainerStyle={[
           styles.container,
           {
+            paddingTop: insets.top + 16,
             paddingHorizontal: isTablet ? 36 : 18,
             paddingBottom: Math.max(insets.bottom + 36, 48),
           },
@@ -511,6 +594,179 @@ export function ResultScreen({
               </SpotlightCard>
             </View>
           </View>
+        </FadeInSlide>
+
+        {/* Top 3 Slowest Questions Time-Sink Insight */}
+        {slowestQuestions.length > 0 && (
+          <FadeInSlide delay={70}>
+            <SpotlightCard
+              colors={colors}
+              accentColor={colors.warning}
+              hoverLift={false}
+              borderRadius={20}
+              contentStyle={{ padding: 16, gap: 10 }}
+            >
+              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
+                  <Ionicons name="hourglass-outline" size={15} color={colors.warning} />
+                  <Text style={{ fontSize: 13, fontWeight: '700', color: colors.text }}>
+                    Câu tốn nhiều thời gian nhất
+                  </Text>
+                </View>
+                <Text style={{ fontSize: 11.5, color: colors.textMuted }}>
+                  Phân tích tốc độ làm bài
+                </Text>
+              </View>
+              <View style={{ gap: 8 }}>
+                {slowestQuestions.map(item => (
+                  <View
+                    key={item.q.id}
+                    style={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: 10,
+                      paddingVertical: 6,
+                      paddingHorizontal: 10,
+                      borderRadius: 12,
+                      backgroundColor: colors.cardAlt,
+                    }}
+                  >
+                    <View
+                      style={{
+                        paddingHorizontal: 8,
+                        paddingVertical: 3,
+                        borderRadius: 8,
+                        backgroundColor: item.isCorrect ? colors.successSoft : colors.dangerSoft,
+                      }}
+                    >
+                      <Text
+                        style={{
+                          fontSize: 11.5,
+                          fontWeight: '700',
+                          color: item.isCorrect ? colors.success : colors.danger,
+                        }}
+                      >
+                        Câu {item.index}
+                      </Text>
+                    </View>
+                    <Text
+                      style={{ flex: 1, fontSize: 12.5, color: colors.textSecondary }}
+                      numberOfLines={1}
+                    >
+                      {item.q.content}
+                    </Text>
+                    <Text
+                      style={{
+                        fontSize: 12.5,
+                        fontWeight: '700',
+                        color: colors.warning,
+                        fontVariant: ['tabular-nums'],
+                      }}
+                    >
+                      {formatDuration(item.seconds)}
+                    </Text>
+                  </View>
+                ))}
+              </View>
+            </SpotlightCard>
+          </FadeInSlide>
+        )}
+
+        {/* AI Study Coach Diagnostic Card (Weakness + Trap Analysis + 15-min Plan) */}
+        <FadeInSlide delay={95}>
+          <SpotlightCard
+            colors={colors}
+            accentColor={colors.primary}
+            ambientCorner
+            hoverLift={false}
+            borderRadius={20}
+            contentStyle={{ padding: 16, gap: 11 }}
+          >
+            <View
+              style={{
+                flexDirection: 'row',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 10,
+                flexWrap: 'wrap',
+              }}
+            >
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}>
+                <View
+                  style={{
+                    width: 32,
+                    height: 32,
+                    borderRadius: 11,
+                    backgroundColor: colors.primarySoft,
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  }}
+                >
+                  <Ionicons name="sparkles" size={16} color={colors.primary} />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={{ fontSize: 13.5, fontWeight: '700', color: colors.text }}>
+                    AI Study Coach · Chẩn đoán bài làm
+                  </Text>
+                  <Text style={{ fontSize: 11.5, color: colors.textMuted }}>
+                    Phân tích lỗ hổng kiến thức, kiểu bẫy hay mắc & kế hoạch ôn 15 phút
+                  </Text>
+                </View>
+              </View>
+
+              <HoverPillButton
+                colors={colors}
+                variant={coachText ? 'subtle' : 'primary'}
+                onPress={handleRunStudyCoach}
+                contentStyle={{ paddingHorizontal: 14, height: 34, gap: 6 }}
+              >
+                {coachLoading ? (
+                  <ActivityIndicator
+                    size="small"
+                    color={coachText ? colors.primary : '#FFFFFF'}
+                  />
+                ) : (
+                  <Ionicons
+                    name={coachText ? 'refresh-outline' : 'sparkles-outline'}
+                    size={14}
+                    color={coachText ? colors.primary : '#FFFFFF'}
+                  />
+                )}
+                <Text
+                  style={{
+                    fontSize: 12.5,
+                    fontWeight: '600',
+                    color: coachText ? colors.primary : '#FFFFFF',
+                  }}
+                >
+                  {coachLoading
+                    ? 'Đang phân tích...'
+                    : coachText
+                    ? 'Phân tích lại'
+                    : 'Phân tích điểm yếu'}
+                </Text>
+              </HoverPillButton>
+            </View>
+
+            {coachText ? (
+              <View
+                style={{
+                  backgroundColor: colors.cardAlt,
+                  borderRadius: 14,
+                  padding: 14,
+                }}
+              >
+                <FormattedProse
+                  text={coachLoading ? `${coachText}▍` : coachText}
+                  colors={colors}
+                />
+              </View>
+            ) : null}
+
+            {coachError ? (
+              <Text style={{ fontSize: 12, color: colors.danger }}>{coachError}</Text>
+            ) : null}
+          </SpotlightCard>
         </FadeInSlide>
 
         {/* Section Header + Clean Rounded Filter Pills */}
@@ -752,6 +1008,31 @@ export function ResultScreen({
                     </View>
                   ) : null}
 
+                  <HoverPillButton
+                    colors={colors}
+                    variant="subtle"
+                    onPress={() => handleOpenAiTutor(q, index + 1, userAns)}
+                    style={{ alignSelf: 'flex-start' }}
+                    contentStyle={{
+                      paddingHorizontal: 13,
+                      height: 32,
+                      gap: 6,
+                      backgroundColor: colors.primarySoft,
+                    }}
+                  >
+                    <Ionicons name="sparkles" size={13} color={colors.primary} />
+                    <Text
+                      style={{
+                        fontSize: 12,
+                        fontWeight: '600',
+                        color: colors.primary,
+                      }}
+                    >
+                      Hỏi Gia sư AI
+                    </Text>
+                    <Ionicons name="chevron-forward" size={12} color={colors.primary} />
+                  </HoverPillButton>
+
                   {q.personalNote ? (
                     <View style={[styles.extraNoteBox, { backgroundColor: colors.warningSoft }]}>
                       <Text style={{ fontSize: 12.5, fontWeight: '500', color: colors.warning }}>
@@ -765,6 +1046,14 @@ export function ResultScreen({
           </View>
         )}
       </ScrollView>
+
+      {/* Dedicated AI Tutor Follow-Up Chat Sheet */}
+      <AiTutorModal
+        visible={Boolean(tutorContext)}
+        context={tutorContext}
+        colors={colors}
+        onClose={() => setTutorContext(null)}
+      />
     </View>
   );
 }

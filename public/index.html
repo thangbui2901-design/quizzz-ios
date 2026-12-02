@@ -39,5 +39,12 @@
   <body>
     <noscript>Vui lòng bật JavaScript để sử dụng Quizzz.</noscript>
     <div id="root"></div>
+    <script>
+      if ('serviceWorker' in navigator && location.hostname !== 'localhost') {
+        window.addEventListener('load', function () {
+          navigator.serviceWorker.register('/sw.js').catch(function () {});
+        });
+      }
+    </script>
   </body>
 </html>

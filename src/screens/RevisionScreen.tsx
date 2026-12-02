@@ -9,7 +9,8 @@ import {
   ViewStyle,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
-import Ionicons from '@expo/vector-icons/Ionicons';
+import Ionicons from '../components/AppIcon';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Quiz, Question, Subject, QuestionGroup } from '../types';
 import {
   AppColors,
@@ -21,6 +22,7 @@ import {
 import { HoverPillButton } from '../components/LuxuryPrimitives';
 import { AppTopBar } from '../components/AppTopBar';
 import { generateId } from '../utils/parser';
+import { computeSrsPriority, isQuestionDueForSrs } from '../utils/spacedRepetition';
 import { haptics } from '../utils/haptics';
 
 interface RevisionScreenProps {
@@ -33,7 +35,7 @@ interface RevisionScreenProps {
   onOpenScanQR: () => void;
 }
 
-type TriageFilter = 'ALL' | 'WRONG' | 'BOOKMARKED' | string;
+type TriageFilter = 'ALL' | 'DUE_SRS' | 'WRONG' | 'BOOKMARKED' | string;
 
 /**
  * Tab 3 — Apple Reminders / Linear Urgent Triage Queue
@@ -52,6 +54,7 @@ export function RevisionScreen({
   onOpenScanQR,
 }: RevisionScreenProps) {
   const { isTablet } = useResponsive();
+  const insets = useSafeAreaInsets();
   const [activeFilter, setActiveFilter] = useState<TriageFilter>('ALL');
 
   const availableTags = useMemo(() => {
@@ -61,10 +64,14 @@ export function RevisionScreen({
   }, [quizzes]);
 
   const revisionGroups = useMemo(() => {
+    const now = Date.now();
     return quizzes
       .map(q => {
         const savedQs = q.questions
           .filter(item => {
+            if (activeFilter === 'DUE_SRS') {
+              return isQuestionDueForSrs(item, now);
+            }
             if (activeFilter === 'WRONG') {
               return Boolean(item.wrongStreak && item.wrongStreak > 0);
             }
@@ -75,26 +82,32 @@ export function RevisionScreen({
               return item.tags?.includes(activeFilter);
             }
             return (
+              isQuestionDueForSrs(item, now) ||
               item.bookmarked ||
               item.savedForRevision ||
               (item.wrongStreak && item.wrongStreak > 0) ||
               (item.tags && item.tags.length > 0)
             );
           })
-          .sort((a, b) => (b.wrongStreak || 0) - (a.wrongStreak || 0));
+          .sort((a, b) => computeSrsPriority(b, now) - computeSrsPriority(a, now));
 
         return { quiz: q, savedQs };
       })
       .filter(g => g.savedQs.length > 0)
       .sort((a, b) => {
-        const aMax = a.savedQs[0]?.wrongStreak || 0;
-        const bMax = b.savedQs[0]?.wrongStreak || 0;
+        const aMax = a.savedQs[0] ? computeSrsPriority(a.savedQs[0], now) : 0;
+        const bMax = b.savedQs[0] ? computeSrsPriority(b.savedQs[0], now) : 0;
         return bMax - aMax || b.savedQs.length - a.savedQs.length;
       });
   }, [quizzes, activeFilter]);
 
   const summary = useMemo(() => {
+    const now = Date.now();
     const totalDue = revisionGroups.reduce((s, g) => s + g.savedQs.length, 0);
+    const totalSrsDue = revisionGroups.reduce(
+      (s, g) => s + g.savedQs.filter(q => isQuestionDueForSrs(q, now)).length,
+      0
+    );
     const totalHighRisk = revisionGroups.reduce(
       (s, g) => s + g.savedQs.filter(q => (q.wrongStreak || 0) > 0).length,
       0
@@ -103,7 +116,7 @@ export function RevisionScreen({
       (s, g) => s + g.savedQs.filter(q => q.bookmarked || q.savedForRevision).length,
       0
     );
-    return { totalDue, totalHighRisk, totalBookmarked };
+    return { totalDue, totalSrsDue, totalHighRisk, totalBookmarked };
   }, [revisionGroups]);
 
   // Group revision quizzes by Subject for clean Apple Reminders sections
@@ -144,7 +157,8 @@ export function RevisionScreen({
       });
     });
     if (combinedQs.length === 0) return;
-    combinedQs.sort((a, b) => (b.wrongStreak || 0) - (a.wrongStreak || 0));
+    const now = Date.now();
+    combinedQs.sort((a, b) => computeSrsPriority(b, now) - computeSrsPriority(a, now));
 
     const virtualQuiz: Quiz = {
       id: generateId(),
@@ -173,9 +187,12 @@ export function RevisionScreen({
   return (
     <ScrollView
       style={{ flex: 1, backgroundColor: 'transparent' }}
+      contentInsetAdjustmentBehavior="never"
       contentContainerStyle={[
         styles.container,
         {
+          paddingTop: insets.top + 14,
+          paddingBottom: Math.max(insets.bottom + 124, 142),
           paddingHorizontal: isTablet ? 36 : 18,
           maxWidth: 1040,
           alignSelf: 'center',
@@ -294,6 +311,7 @@ export function RevisionScreen({
       >
         {[
           { id: 'ALL', label: 'Tất cả' },
+          { id: 'DUE_SRS', label: `Đến hạn SRS (${summary.totalSrsDue})` },
           { id: 'WRONG', label: 'Hay làm sai' },
           { id: 'BOOKMARKED', label: 'Đã đánh dấu' },
           ...availableTags.map(t => ({ id: t, label: `#${t}` })),

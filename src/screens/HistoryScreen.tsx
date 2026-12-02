@@ -16,7 +16,8 @@ import Svg, {
   Circle,
   Line,
 } from 'react-native-svg';
-import Ionicons from '@expo/vector-icons/Ionicons';
+import Ionicons from '../components/AppIcon';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { QuizAttempt, Subject, Quiz } from '../types';
 import {
   AppColors,
@@ -225,6 +226,7 @@ export function HistoryScreen({
   onOpenScanQR,
 }: HistoryScreenProps) {
   const { isTablet } = useResponsive();
+  const insets = useSafeAreaInsets();
   const [subTab, setSubTab] = useState<'timeline' | 'subjects'>('timeline');
   const [confirmDeleteAttempt, setConfirmDeleteAttempt] = useState<QuizAttempt | null>(null);
 
@@ -335,9 +337,12 @@ export function HistoryScreen({
   return (
     <ScrollView
       style={{ flex: 1, backgroundColor: 'transparent' }}
+      contentInsetAdjustmentBehavior="never"
       contentContainerStyle={[
         styles.container,
         {
+          paddingTop: insets.top + 14,
+          paddingBottom: Math.max(insets.bottom + 124, 142),
           paddingHorizontal: isTablet ? 36 : 18,
           maxWidth: 1120,
           alignSelf: 'center',
@@ -496,11 +501,16 @@ export function HistoryScreen({
             { borderTopWidth: 1, borderTopColor: topRimHighlight },
           ]}
         >
-          <View style={styles.spaceBetween}>
-            <Text style={[styles.eyebrow, { color: colors.textMuted }]}>
+          <View style={[styles.spaceBetween, { flexWrap: 'wrap', rowGap: 6 }]}>
+            <Text
+              style={[styles.eyebrow, { color: colors.textMuted, flexShrink: 1 }]}
+              numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.85}
+            >
               XU HƯỚNG PHONG ĐỘ ({Math.min(12, attempts.length)} LƯỢT GẦN NHẤT)
             </Text>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexShrink: 0 }}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
                 <View style={[styles.legendDot, { backgroundColor: colors.success }]} />
                 <Text style={{ fontSize: 10.5, color: colors.textMuted }}>≥8đ</Text>
@@ -557,7 +567,9 @@ export function HistoryScreen({
                     styles.timelineSurface,
                     {
                       backgroundColor: colors.card,
-                      borderColor: colors.border,
+                      borderColor: colors.isWarm
+                        ? 'rgba(138, 118, 92, 0.18)'
+                        : colors.border,
                       borderTopColor: topRimHighlight,
                     },
                     softShadow(colors.isDark, 'sm'),
@@ -611,7 +623,10 @@ export function HistoryScreen({
                       >
                         {/* Left Chronological Timeline Rail */}
                         <View style={styles.railCol}>
-                          <Text style={[styles.railTime, { color: colors.textMuted }]}>
+                          <Text
+                            style={[styles.railTime, { color: colors.textMuted }]}
+                            numberOfLines={1}
+                          >
                             {timeStr}
                           </Text>
                           <View style={styles.railLineWrap}>
@@ -1001,7 +1016,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
   },
   railCol: {
-    width: 56,
+    width: 62,
     flexDirection: 'row',
     alignItems: 'flex-start',
     paddingTop: 16,
@@ -1011,7 +1026,7 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '600',
     fontVariant: ['tabular-nums'],
-    width: 34,
+    width: 40,
   },
   railLineWrap: {
     alignItems: 'center',

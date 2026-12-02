@@ -1,6 +1,6 @@
 import React from 'react';
 import { View, Text, Platform, StyleSheet, ViewStyle } from 'react-native';
-import Ionicons from '@expo/vector-icons/Ionicons';
+import Ionicons from './AppIcon';
 import { AppColors, useResponsive } from '../theme/theme';
 import { BrandLogo } from './BrandLogo';
 import { HoverPillButton } from './LuxuryPrimitives';
@@ -30,13 +30,17 @@ export const AppTopBar = React.memo(function AppTopBar({
   rightAction,
 }: AppTopBarProps) {
   const { isTablet } = useResponsive();
-  const rimColor = colors.isDark ? 'rgba(255,255,255,0.08)' : 'rgba(15,23,42,0.07)';
+  const rimColor = colors.isDark
+    ? 'rgba(255,255,255,0.08)'
+    : colors.isWarm
+    ? 'rgba(92, 74, 52, 0.12)'
+    : 'rgba(15,23,42,0.07)';
 
   return (
     <View style={styles.topBar}>
       {/* Left Zone: Quizzz Brand Mark */}
       <View style={styles.brandZone}>
-        <BrandLogo size={32} withShadow={false} />
+        <BrandLogo size={32} withShadow={false} variant={colors.isWarm ? 'warm' : 'default'} />
         <Text style={[styles.brandWordmark, { color: colors.text }]}>Quizzz</Text>
       </View>
 

@@ -13,7 +13,7 @@ import {
 import QRCode from 'react-native-qrcode-svg';
 import { BlurView } from 'expo-blur';
 import * as Clipboard from 'expo-clipboard';
-import Ionicons from '@expo/vector-icons/Ionicons';
+import Ionicons from './AppIcon';
 import { Subject, Quiz } from '../types';
 import { AppColors, MODAL_SUPPORTED_ORIENTATIONS, TYPO, hexToRgba, softShadow } from '../theme/theme';
 import { buildQuizShareUri, DecodedSharedQuiz } from '../utils/shareCodec';

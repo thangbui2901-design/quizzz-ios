@@ -12,7 +12,7 @@ import {
   ViewStyle,
 } from 'react-native';
 import { BlurView } from 'expo-blur';
-import Ionicons from '@expo/vector-icons/Ionicons';
+import Ionicons from './AppIcon';
 import { Subject, Quiz, Question, QuizAttempt, QuestionGroup } from '../types';
 import {
   AppColors,

@@ -27,6 +27,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   kpiReminderEnabled: false,
   kpiReminderHour: 20,
   kpiReminderMinute: 0,
+  autoCloudSync: true,
+  lastCloudSyncAt: undefined,
 };
 
 async function readJson<T>(key: string, fallback: T): Promise<T> {

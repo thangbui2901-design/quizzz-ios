@@ -8,7 +8,7 @@ import {
   StyleSheet,
   ViewStyle,
 } from 'react-native';
-import Ionicons from '@expo/vector-icons/Ionicons';
+import Ionicons from './AppIcon';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { MainTab } from '../types';
 import { AppColors, hexToRgba, useResponsive } from '../theme/theme';
@@ -176,6 +176,8 @@ export function FloatingGlassDock({
 
   const dockBorderColor = colors.isDark
     ? 'rgba(255, 255, 255, 0.14)'
+    : colors.isWarm
+    ? 'rgba(92, 74, 52, 0.14)'
     : 'rgba(15, 23, 42, 0.11)';
 
   const webDockSatin: ViewStyle | undefined =

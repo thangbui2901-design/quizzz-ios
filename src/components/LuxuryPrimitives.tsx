@@ -99,8 +99,16 @@ export const SpotlightCard = React.memo(function SpotlightCard({
     }).start();
   }, [onPress, scaleAnim]);
 
-  const cardRim = colors.isDark ? 'rgba(255, 255, 255, 0.065)' : 'rgba(15, 23, 42, 0.055)';
-  const hoverRim = colors.isDark ? 'rgba(255, 255, 255, 0.12)' : 'rgba(15, 23, 42, 0.10)';
+  const cardRim = colors.isDark
+    ? 'rgba(255, 255, 255, 0.065)'
+    : colors.isWarm
+    ? 'rgba(138, 118, 92, 0.20)'
+    : 'rgba(15, 23, 42, 0.055)';
+  const hoverRim = colors.isDark
+    ? 'rgba(255, 255, 255, 0.12)'
+    : colors.isWarm
+    ? 'rgba(138, 118, 92, 0.34)'
+    : 'rgba(15, 23, 42, 0.10)';
 
   const webCardSurface: ViewStyle | undefined =
     Platform.OS === 'web'
@@ -108,6 +116,8 @@ export const SpotlightCard = React.memo(function SpotlightCard({
           backgroundColor: hovered
             ? colors.isDark
               ? colors.cardAlt
+              : colors.isWarm
+              ? '#FFFDF9'
               : '#FFFFFF'
             : colors.card,
           borderWidth: 1,
@@ -116,6 +126,10 @@ export const SpotlightCard = React.memo(function SpotlightCard({
             ? hovered
               ? `0 12px 28px -10px rgba(0, 0, 0, 0.56)`
               : '0 2px 10px -4px rgba(0, 0, 0, 0.30)'
+            : colors.isWarm
+            ? hovered
+              ? `0 12px 26px -10px rgba(72, 54, 34, 0.11)`
+              : '0 2px 10px -2px rgba(72, 54, 34, 0.055)'
             : hovered
             ? `0 12px 26px -10px rgba(15, 23, 42, 0.10)`
             : '0 2px 8px -2px rgba(15, 23, 42, 0.045)',
@@ -136,11 +150,11 @@ export const SpotlightCard = React.memo(function SpotlightCard({
 
   const nativeCardSurface: ViewStyle = {
     backgroundColor: colors.card,
-    borderWidth: StyleSheet.hairlineWidth,
+    borderWidth: colors.isWarm ? 1 : StyleSheet.hairlineWidth,
     borderColor: cardRim,
-    shadowColor: '#000',
+    shadowColor: colors.isWarm ? '#483622' : '#000',
     shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: colors.isDark ? 0.22 : 0.05,
+    shadowOpacity: colors.isDark ? 0.22 : colors.isWarm ? 0.06 : 0.05,
     shadowRadius: 10,
     elevation: 3,
   };

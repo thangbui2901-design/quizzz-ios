@@ -1,13 +1,6 @@
 import React, { useEffect, useRef } from 'react';
-import { View, Text, Animated, Easing, StyleSheet } from 'react-native';
-import Svg, {
-  Defs,
-  LinearGradient,
-  Stop,
-  Rect,
-  Circle,
-  Path,
-} from 'react-native-svg';
+import { View, Animated, Easing, StyleSheet } from 'react-native';
+import Svg, { Defs, LinearGradient, Stop, Rect, Circle, Path } from 'react-native-svg';
 import { haptics } from '../utils/haptics';
 
 interface AnimatedQuizzzLogoProps {
@@ -15,154 +8,97 @@ interface AnimatedQuizzzLogoProps {
   onAssemblyComplete?: () => void;
 }
 
-const Q_RADIUS = 38;
-
 /**
- * Ultra-smooth 100% GPU-driven (`useNativeDriver: true`) part-by-part animated
- * reconstruction of the Quizzz icon for locked 60/120fps on iPhone & iPad:
- * 1. Squircle gradient tile + organic corner blobs pop in cleanly (zero distortion)
- * 2. White Q ring sweeps & snaps into place clockwise
- * 3. Rounded Q tail slides/pops out diagonally
- * 4. Golden checkmark slides & pops crisply inside the Q
- * 5. 3 golden spark rays shoot out sequentially at top-right
- * 6. Inner "Quizzz" wordmark + golden i-dot + sweeping underline swoosh reveal
- * 7. Subtle glossy diagonal light sheen glides across the icon
+ * 100% GPU-native (`useNativeDriver: true`) part-by-part animated Quizzz logo
+ * matching the Warm Cream + Royal Purple + Golden-Amber brand mark at 60/120fps:
+ * 1. Warm cream squircle + peach/lilac waves bloom smoothly
+ * 2. Dimensional purple Q ring + deep-indigo crescent settle into place
+ * 3. Rounded Q pill tail + golden-amber checkmark snap crisply inside
+ * 4. Twin amber spark droplets flick outward + subtle satin light sweep glides across
  */
 export const AnimatedQuizzzLogo = React.memo(function AnimatedQuizzzLogo({
   size = 136,
   onAssemblyComplete,
 }: AnimatedQuizzzLogoProps) {
-  const radius = Math.round(size * 0.25);
+  const radius = Math.round(size * 0.27);
 
-  // All Animated.Values drive native GPU transforms/opacities ONLY (zero JS-thread SVG re-layouts!)
-  const baseScale = useRef(new Animated.Value(0.68)).current;
+  const baseScale = useRef(new Animated.Value(0.76)).current;
   const baseOpacity = useRef(new Animated.Value(0)).current;
   const qRingAnim = useRef(new Animated.Value(0)).current;
   const qTailAnim = useRef(new Animated.Value(0)).current;
   const checkAnim = useRef(new Animated.Value(0)).current;
-  const ray1 = useRef(new Animated.Value(0)).current;
-  const ray2 = useRef(new Animated.Value(0)).current;
-  const ray3 = useRef(new Animated.Value(0)).current;
-  const wordmarkAnim = useRef(new Animated.Value(0)).current;
-  const iDotAnim = useRef(new Animated.Value(0)).current;
-  const swooshAnim = useRef(new Animated.Value(0)).current;
+  const spark1 = useRef(new Animated.Value(0)).current;
+  const spark2 = useRef(new Animated.Value(0)).current;
   const sheenAnim = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
     const timers: ReturnType<typeof setTimeout>[] = [];
 
     const masterAnim = Animated.parallel([
-      // 1. Squircle tile clean pop-in
       Animated.timing(baseOpacity, {
         toValue: 1,
-        duration: 160,
+        duration: 220,
         easing: Easing.out(Easing.cubic),
         useNativeDriver: true,
       }),
       Animated.spring(baseScale, {
         toValue: 1,
-        speed: 20,
-        bounciness: 8,
+        speed: 18,
+        bounciness: 7,
         useNativeDriver: true,
       }),
 
-      // 2. White Q ring sweeps in crisply
       Animated.sequence([
-        Animated.delay(110),
+        Animated.delay(90),
         Animated.spring(qRingAnim, {
           toValue: 1,
           speed: 17,
-          bounciness: 7,
+          bounciness: 6,
           useNativeDriver: true,
         }),
       ]),
 
-      // 3. Q tail pops out diagonally
       Animated.sequence([
-        Animated.delay(290),
+        Animated.delay(230),
         Animated.spring(qTailAnim, {
           toValue: 1,
-          speed: 22,
-          bounciness: 10,
+          speed: 20,
+          bounciness: 8,
           useNativeDriver: true,
         }),
       ]),
 
-      // 4. Golden checkmark slides & snaps inside Q
       Animated.sequence([
-        Animated.delay(380),
+        Animated.delay(310),
         Animated.spring(checkAnim, {
           toValue: 1,
-          speed: 20,
-          bounciness: 12,
+          speed: 19,
+          bounciness: 11,
           useNativeDriver: true,
         }),
       ]),
 
-      // 5. Three golden spark rays shoot out 1 -> 2 -> 3
       Animated.sequence([
-        Animated.delay(520),
-        Animated.stagger(50, [
-          Animated.spring(ray1, { toValue: 1, speed: 24, bounciness: 12, useNativeDriver: true }),
-          Animated.spring(ray2, { toValue: 1, speed: 24, bounciness: 12, useNativeDriver: true }),
-          Animated.spring(ray3, { toValue: 1, speed: 24, bounciness: 12, useNativeDriver: true }),
+        Animated.delay(430),
+        Animated.stagger(65, [
+          Animated.spring(spark1, { toValue: 1, speed: 22, bounciness: 11, useNativeDriver: true }),
+          Animated.spring(spark2, { toValue: 1, speed: 22, bounciness: 11, useNativeDriver: true }),
         ]),
       ]),
 
-      // 6. Inner "Quizzz" wordmark + yellow i-dot + golden underline swoosh
       Animated.sequence([
-        Animated.delay(580),
-        Animated.parallel([
-          Animated.spring(wordmarkAnim, {
-            toValue: 1,
-            speed: 22,
-            bounciness: 9,
-            useNativeDriver: true,
-          }),
-          Animated.sequence([
-            Animated.delay(85),
-            Animated.spring(iDotAnim, {
-              toValue: 1,
-              speed: 24,
-              bounciness: 14,
-              useNativeDriver: true,
-            }),
-          ]),
-          Animated.sequence([
-            Animated.delay(130),
-            Animated.timing(swooshAnim, {
-              toValue: 1,
-              duration: 240,
-              easing: Easing.out(Easing.cubic),
-              useNativeDriver: true,
-            }),
-          ]),
-        ]),
-      ]),
-
-      // 7. Glossy diagonal light sheen sweep across icon
-      Animated.sequence([
-        Animated.delay(840),
+        Animated.delay(640),
         Animated.timing(sheenAnim, {
           toValue: 1,
-          duration: 380,
+          duration: 420,
           easing: Easing.inOut(Easing.cubic),
           useNativeDriver: true,
         }),
       ]),
     ]);
 
-    timers.push(
-      setTimeout(() => {
-        haptics.playCorrect();
-      }, 520)
-    );
-    timers.push(
-      setTimeout(() => {
-        onAssemblyComplete?.();
-      }, 960)
-    );
-
+    timers.push(setTimeout(() => haptics.playCorrect(), 410));
+    timers.push(setTimeout(() => onAssemblyComplete?.(), 820));
     masterAnim.start();
 
     return () => {
@@ -171,12 +107,12 @@ export const AnimatedQuizzzLogo = React.memo(function AnimatedQuizzzLogo({
     };
   }, []);
 
-  const makeRayStyle = (anim: Animated.Value, dx: number, dy: number) => ({
+  const makeSparkStyle = (anim: Animated.Value, dx: number, dy: number) => ({
     opacity: anim.interpolate({ inputRange: [0, 0.25, 1], outputRange: [0, 1, 1] }),
     transform: [
       { translateX: anim.interpolate({ inputRange: [0, 1], outputRange: [-dx, 0] }) },
       { translateY: anim.interpolate({ inputRange: [0, 1], outputRange: [-dy, 0] }) },
-      { scale: anim.interpolate({ inputRange: [0, 0.65, 1], outputRange: [0.25, 1.1, 1] }) },
+      { scale: anim.interpolate({ inputRange: [0, 0.7, 1], outputRange: [0.25, 1.1, 1] }) },
     ],
   });
 
@@ -199,25 +135,19 @@ export const AnimatedQuizzzLogo = React.memo(function AnimatedQuizzzLogo({
           height: size,
           borderRadius: radius,
           overflow: 'hidden',
-          backgroundColor: '#5420EB',
+          backgroundColor: '#FCF8F0',
+          borderWidth: StyleSheet.hairlineWidth,
+          borderColor: 'rgba(72, 27, 140, 0.14)',
         }}
       >
-        {/* Layer 1: Unified Purple Gradient Squircle Base + Soft Organic Corner Blobs */}
+        {/* Base Warm Cream Canvas + Organic Peach & Lilac Waves */}
         <Svg width={size} height={size} viewBox="0 0 200 200" style={styles.layer}>
-          <Defs>
-            <LinearGradient id="bgGrad" x1="85%" y1="0%" x2="15%" y2="100%">
-              <Stop offset="0%" stopColor="#8035FF" />
-              <Stop offset="55%" stopColor="#5C1EEB" />
-              <Stop offset="100%" stopColor="#4310CC" />
-            </LinearGradient>
-          </Defs>
-          <Rect x="0" y="0" width="200" height="200" fill="url(#bgGrad)" />
-          <Path d="M 0 0 L 76 0 C 70 46, 26 42, 0 88 Z" fill="#A563FF" opacity="0.46" />
-          <Path d="M 200 96 C 166 108, 152 146, 160 200 L 200 200 Z" fill="#8B48FF" opacity="0.42" />
-          <Path d="M 106 200 C 128 176, 168 172, 192 200 Z" fill="#7A38FF" opacity="0.52" />
+          <Rect x="0" y="0" width="200" height="200" fill="#FCF8F0" />
+          <Path d="M 0 0 L 88 0 C 82 48, 36 44, 0 96 Z" fill="#FDE2BE" />
+          <Path d="M 200 104 C 166 116, 152 152, 114 200 L 200 200 Z" fill="#E5D4F8" />
         </Svg>
 
-        {/* Layer 2: White Q Ring (GPU clockwise snap-in) */}
+        {/* Dimensional Purple Q Ring + Deep Royal-Indigo Inner Shadow Crescent */}
         <Animated.View
           pointerEvents="none"
           style={[
@@ -228,13 +158,13 @@ export const AnimatedQuizzzLogo = React.memo(function AnimatedQuizzzLogo({
                 {
                   scale: qRingAnim.interpolate({
                     inputRange: [0, 0.72, 1],
-                    outputRange: [0.52, 1.04, 1],
+                    outputRange: [0.64, 1.03, 1],
                   }),
                 },
                 {
                   rotate: qRingAnim.interpolate({
                     inputRange: [0, 1],
-                    outputRange: ['-55deg', '0deg'],
+                    outputRange: ['-32deg', '0deg'],
                   }),
                 },
               ],
@@ -242,26 +172,22 @@ export const AnimatedQuizzzLogo = React.memo(function AnimatedQuizzzLogo({
           ]}
         >
           <Svg width={size} height={size} viewBox="0 0 200 200">
-            <Circle
-              cx="96"
-              cy="83"
-              r={Q_RADIUS}
-              stroke="rgba(35, 8, 118, 0.22)"
-              strokeWidth="21"
-              fill="none"
-            />
-            <Circle
-              cx="96"
-              cy="80"
-              r={Q_RADIUS}
-              stroke="#FFFFFF"
-              strokeWidth="21"
-              fill="none"
+            <Defs>
+              <LinearGradient id="animQRing" x1="15%" y1="5%" x2="85%" y2="95%">
+                <Stop offset="0%" stopColor="#893CE0" />
+                <Stop offset="60%" stopColor="#722BC0" />
+                <Stop offset="100%" stopColor="#581EA2" />
+              </LinearGradient>
+            </Defs>
+            <Circle cx="97" cy="100" r="48" stroke="url(#animQRing)" strokeWidth="26" fill="none" />
+            <Path
+              d="M 94 52 C 58 55, 42 84, 52 119 C 61 146, 94 156, 120 143 C 92 146, 70 130, 68 103 C 66 76, 79 59, 98 54 Z"
+              fill="#481B8C"
             />
           </Svg>
         </Animated.View>
 
-        {/* Layer 3: White Rounded Q Tail (Pops out diagonally) */}
+        {/* Chunky Deep-Indigo Pill Tail */}
         <Animated.View
           pointerEvents="none"
           style={[
@@ -284,7 +210,7 @@ export const AnimatedQuizzzLogo = React.memo(function AnimatedQuizzzLogo({
                 {
                   scale: qTailAnim.interpolate({
                     inputRange: [0, 0.7, 1],
-                    outputRange: [0.42, 1.06, 1],
+                    outputRange: [0.55, 1.05, 1],
                   }),
                 },
               ],
@@ -293,22 +219,15 @@ export const AnimatedQuizzzLogo = React.memo(function AnimatedQuizzzLogo({
         >
           <Svg width={size} height={size} viewBox="0 0 200 200">
             <Path
-              d="M 114 103 L 136 121"
-              stroke="#4814D3"
-              strokeWidth="27"
-              strokeLinecap="round"
-              opacity="0.55"
-            />
-            <Path
-              d="M 114 103 L 136 121"
-              stroke="#FFFFFF"
-              strokeWidth="20"
+              d="M 118 118 L 143 139"
+              stroke="#481B8C"
+              strokeWidth="26"
               strokeLinecap="round"
             />
           </Svg>
         </Animated.View>
 
-        {/* Layer 4: Golden Checkmark (GPU pop & slide inside Q) */}
+        {/* Golden-Amber Rounded Checkmark inside Q */}
         <Animated.View
           pointerEvents="none"
           style={[
@@ -319,7 +238,7 @@ export const AnimatedQuizzzLogo = React.memo(function AnimatedQuizzzLogo({
                 {
                   translateX: checkAnim.interpolate({
                     inputRange: [0, 1],
-                    outputRange: [-size * 0.06, 0],
+                    outputRange: [-size * 0.05, 0],
                   }),
                 },
                 {
@@ -331,7 +250,7 @@ export const AnimatedQuizzzLogo = React.memo(function AnimatedQuizzzLogo({
                 {
                   scale: checkAnim.interpolate({
                     inputRange: [0, 0.68, 1],
-                    outputRange: [0.42, 1.12, 1],
+                    outputRange: [0.45, 1.1, 1],
                   }),
                 },
               ],
@@ -339,25 +258,10 @@ export const AnimatedQuizzzLogo = React.memo(function AnimatedQuizzzLogo({
           ]}
         >
           <Svg width={size} height={size} viewBox="0 0 200 200">
-            <Defs>
-              <LinearGradient id="checkGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-                <Stop offset="0%" stopColor="#FFE94E" />
-                <Stop offset="55%" stopColor="#FFC71C" />
-                <Stop offset="100%" stopColor="#FF9500" />
-              </LinearGradient>
-            </Defs>
             <Path
-              d="M 81 83 L 94 96 L 116 73"
-              stroke="rgba(35, 8, 118, 0.22)"
-              strokeWidth="14"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              fill="none"
-            />
-            <Path
-              d="M 81 80 L 94 93 L 116 70"
-              stroke="url(#checkGrad)"
-              strokeWidth="13.5"
+              d="M 81 101 L 94 114 L 116 90"
+              stroke="#FFAE24"
+              strokeWidth="15.5"
               strokeLinecap="round"
               strokeLinejoin="round"
               fill="none"
@@ -365,167 +269,32 @@ export const AnimatedQuizzzLogo = React.memo(function AnimatedQuizzzLogo({
           </Svg>
         </Animated.View>
 
-        {/* Layer 5: 3 Golden Spark Rays shooting out sequentially (1 -> 2 -> 3) */}
+        {/* Twin Golden-Amber Spark Droplets */}
         <Animated.View
           pointerEvents="none"
-          style={[styles.layer, makeRayStyle(ray1, size * 0.04, -size * 0.08)]}
+          style={[styles.layer, makeSparkStyle(spark1, size * 0.05, -size * 0.08)]}
         >
           <Svg width={size} height={size} viewBox="0 0 200 200">
             <Path
-              d="M 141 44 L 146 27 C 148 22, 157 24, 155 30 L 147 46 C 145 49, 140 47, 141 44 Z"
-              fill="#FFD538"
+              d="M 142 56 L 148 34 C 150 28, 160 30, 158 37 L 149 58 C 147 61, 141 59, 142 56 Z"
+              fill="#FFAE24"
             />
           </Svg>
         </Animated.View>
 
         <Animated.View
           pointerEvents="none"
-          style={[styles.layer, makeRayStyle(ray2, size * 0.08, -size * 0.05)]}
+          style={[styles.layer, makeSparkStyle(spark2, size * 0.08, -size * 0.04)]}
         >
           <Svg width={size} height={size} viewBox="0 0 200 200">
             <Path
-              d="M 152 54 L 167 40 C 171 36, 178 43, 173 48 L 157 59 C 153 61, 149 57, 152 54 Z"
-              fill="#FFC722"
+              d="M 156 67 L 173 53 C 178 49, 185 57, 179 62 L 161 73 C 157 75, 153 70, 156 67 Z"
+              fill="#FFAE24"
             />
           </Svg>
         </Animated.View>
 
-        <Animated.View
-          pointerEvents="none"
-          style={[styles.layer, makeRayStyle(ray3, size * 0.08, 0)]}
-        >
-          <Svg width={size} height={size} viewBox="0 0 200 200">
-            <Path
-              d="M 156 66 L 171 63 C 176 63, 176 72, 171 72 L 156 70 C 153 70, 153 66, 156 66 Z"
-              fill="#FFB314"
-            />
-          </Svg>
-        </Animated.View>
-
-        {/* Layer 6: Inner "Quizzz" Wordmark + Pixel-Aligned Popping Golden i-Dot */}
-        <Animated.View
-          pointerEvents="none"
-          style={[
-            styles.wordmarkWrap,
-            {
-              bottom: size * 0.145,
-              opacity: wordmarkAnim.interpolate({ inputRange: [0, 0.3, 1], outputRange: [0, 1, 1] }),
-              transform: [
-                {
-                  translateY: wordmarkAnim.interpolate({
-                    inputRange: [0, 1],
-                    outputRange: [size * 0.08, 0],
-                  }),
-                },
-                {
-                  scale: wordmarkAnim.interpolate({
-                    inputRange: [0, 1],
-                    outputRange: [0.88, 1],
-                  }),
-                },
-              ],
-            },
-          ]}
-        >
-          <View style={styles.wordmarkRow}>
-            <Text
-              style={[
-                styles.wordmarkText,
-                { fontSize: size * 0.215, lineHeight: size * 0.24 },
-              ]}
-            >
-              Qu
-            </Text>
-            <View style={{ alignItems: 'center' }}>
-              <Animated.View
-                style={{
-                  width: size * 0.052,
-                  height: size * 0.052,
-                  borderRadius: size * 0.026,
-                  backgroundColor: '#FFD426',
-                  marginBottom: -size * 0.028,
-                  opacity: iDotAnim.interpolate({
-                    inputRange: [0, 0.25, 1],
-                    outputRange: [0, 1, 1],
-                  }),
-                  transform: [
-                    {
-                      translateY: iDotAnim.interpolate({
-                        inputRange: [0, 1],
-                        outputRange: [-size * 0.09, 0],
-                      }),
-                    },
-                    {
-                      scale: iDotAnim.interpolate({
-                        inputRange: [0, 0.65, 1],
-                        outputRange: [0.3, 1.22, 1],
-                      }),
-                    },
-                  ],
-                }}
-              />
-              <Text
-                style={[
-                  styles.wordmarkText,
-                  { fontSize: size * 0.215, lineHeight: size * 0.24 },
-                ]}
-              >
-                ı
-              </Text>
-            </View>
-            <Text
-              style={[
-                styles.wordmarkText,
-                { fontSize: size * 0.215, lineHeight: size * 0.24 },
-              ]}
-            >
-              zzz
-            </Text>
-          </View>
-        </Animated.View>
-
-        {/* Golden Sweeping Underline Swoosh (GPU horizontal sweep) */}
-        <Animated.View
-          pointerEvents="none"
-          style={[
-            styles.layer,
-            {
-              opacity: swooshAnim.interpolate({ inputRange: [0, 0.2, 1], outputRange: [0, 1, 1] }),
-              transform: [
-                {
-                  translateX: swooshAnim.interpolate({
-                    inputRange: [0, 1],
-                    outputRange: [-size * 0.14, 0],
-                  }),
-                },
-                {
-                  scaleX: swooshAnim.interpolate({
-                    inputRange: [0, 1],
-                    outputRange: [0.12, 1],
-                  }),
-                },
-              ],
-            },
-          ]}
-        >
-          <Svg width={size} height={size} viewBox="0 0 200 200">
-            <Defs>
-              <LinearGradient id="swooshGrad" x1="0%" y1="0%" x2="100%" y2="0%">
-                <Stop offset="0%" stopColor="#FFDC3A" />
-                <Stop offset="100%" stopColor="#FF9E0B" />
-              </LinearGradient>
-            </Defs>
-            <Path
-              d="M 62 175 Q 108 164, 147 170"
-              stroke="url(#swooshGrad)"
-              strokeWidth="5.2"
-              strokeLinecap="round"
-              fill="none"
-            />
-          </Svg>
-        </Animated.View>
-
-        {/* Layer 7: Glossy Diagonal Light Sweep */}
+        {/* Subtle Satin Light Sheen */}
         <Animated.View
           pointerEvents="none"
           style={{
@@ -533,10 +302,10 @@ export const AnimatedQuizzzLogo = React.memo(function AnimatedQuizzzLogo({
             top: -size * 0.25,
             bottom: -size * 0.25,
             width: size * 0.34,
-            backgroundColor: 'rgba(255, 255, 255, 0.24)',
+            backgroundColor: 'rgba(255, 255, 255, 0.38)',
             opacity: sheenAnim.interpolate({
               inputRange: [0, 0.2, 0.8, 1],
-              outputRange: [0, 1, 0.85, 0],
+              outputRange: [0, 0.9, 0.7, 0],
             }),
             transform: [
               {
@@ -556,11 +325,11 @@ export const AnimatedQuizzzLogo = React.memo(function AnimatedQuizzzLogo({
 
 const styles = StyleSheet.create({
   outerShadow: {
-    shadowColor: '#5420EB',
-    shadowOffset: { width: 0, height: 10 },
-    shadowOpacity: 0.28,
-    shadowRadius: 18,
-    elevation: 8,
+    shadowColor: '#481B8C',
+    shadowOffset: { width: 0, height: 18 },
+    shadowOpacity: 0.22,
+    shadowRadius: 30,
+    elevation: 10,
   },
   layer: {
     position: 'absolute',
@@ -568,21 +337,5 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     bottom: 0,
-  },
-  wordmarkWrap: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    alignItems: 'center',
-  },
-  wordmarkRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-end',
-    justifyContent: 'center',
-  },
-  wordmarkText: {
-    color: '#FFFFFF',
-    fontWeight: '800',
-    letterSpacing: -0.6,
   },
 });

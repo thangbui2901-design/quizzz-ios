@@ -8,7 +8,7 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
-import Ionicons from '@expo/vector-icons/Ionicons';
+import Ionicons from './AppIcon';
 import { Subject } from '../types';
 import { AppColors, hexToRgba, resolveSubjectIonicon } from '../theme/theme';
 

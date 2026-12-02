@@ -10,7 +10,7 @@ import {
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import Svg, { Path } from 'react-native-svg';
-import Ionicons from '@expo/vector-icons/Ionicons';
+import Ionicons from './AppIcon';
 import { Subject } from '../types';
 import {
   AppColors,
@@ -101,12 +101,18 @@ export const SubjectBookCard = React.memo(function SubjectBookCard({
     outputRange: ['-1.4deg', '0deg', '1.4deg'],
   });
 
-  // Cover gradient tailored to OLED Dark velvet vs Lavender Light linen
+  // Cover gradient tailored to OLED Dark velvet, Warm Cream editorial linen, & Lavender Light
   const coverGradient: [string, string, string] = colors.isDark
     ? [
         hexToRgba(subAccent, 0.36),
         hexToRgba(subAccent, 0.15),
         '#12141E',
+      ]
+    : colors.isWarm
+    ? [
+        hexToRgba(subAccent, 0.26),
+        hexToRgba(subAccent, 0.11),
+        '#FFFEFB',
       ]
     : [
         hexToRgba(subAccent, 0.24),
@@ -197,9 +203,15 @@ export const SubjectBookCard = React.memo(function SubjectBookCard({
           style={[
             styles.pageStack,
             {
-              backgroundColor: colors.isDark ? '#232635' : '#EFECE6',
+              backgroundColor: colors.isDark
+                ? '#232635'
+                : colors.isWarm
+                ? '#F1E9DC'
+                : '#EFECE6',
               borderColor: colors.isDark
                 ? 'rgba(255,255,255,0.12)'
+                : colors.isWarm
+                ? 'rgba(110, 88, 62, 0.22)'
                 : 'rgba(15,23,42,0.12)',
             },
           ]}
@@ -326,17 +338,19 @@ export const SubjectBookCard = React.memo(function SubjectBookCard({
                 style={[
                   styles.embossedIcon,
                   {
-                    width: compact ? 34 : 40,
-                    height: compact ? 34 : 40,
-                    borderRadius: compact ? 10 : 12,
-                    backgroundColor: hexToRgba(subAccent, colors.isDark ? 0.22 : 0.16),
-                    borderColor: hexToRgba(subAccent, 0.34),
+                    width: compact ? 36 : 42,
+                    height: compact ? 36 : 42,
+                    borderRadius: compact ? 11 : 13,
+                    backgroundColor: colors.isDark
+                      ? 'rgba(255, 255, 255, 0.08)'
+                      : 'rgba(255, 255, 255, 0.78)',
+                    borderWidth: 0,
                   },
                 ]}
               >
                 <Ionicons
                   name={resolveSubjectIonicon(subject.icon) as keyof typeof Ionicons.glyphMap}
-                  size={compact ? 17 : 20}
+                  size={compact ? 19 : 22}
                   color={subAccent}
                 />
               </View>
