@@ -10,6 +10,8 @@ import {
   Image,
   ActivityIndicator,
   Animated,
+  Easing,
+  LayoutAnimation,
   Platform,
   StyleSheet,
   ViewStyle,
@@ -43,10 +45,16 @@ import {
   formatDuration,
 } from '../utils/parser';
 import { MathText } from '../components/MathText';
+import { RichQuestionContent, hasStructuredTable } from '../components/RichQuestionContent';
+import { ExamToolsModal } from '../components/ExamToolsModal';
 import {
   ScreenTransition,
   AnimatedProgressBar,
   SlidingSegmentedControl,
+  SpringModalCard,
+  FadeInSlide,
+  LivePulseDot,
+  getGlobalReduceMotion,
 } from '../components/AnimatedPrimitives';
 import { SpotlightCard, HoverPillButton } from '../components/LuxuryPrimitives';
 import { haptics } from '../utils/haptics';
@@ -64,6 +72,7 @@ interface ExamPlayerScreenProps {
   onSaveDraft?: (draft: ExamDraft) => void;
   onExit: () => void;
   onDiscardExit?: () => void;
+  onOpenEditor?: (quiz: Quiz) => void;
   onUpdateQuizMeta: (quiz: Quiz) => void;
   onComplete: (attempt: QuizAttempt) => void;
 }
@@ -89,6 +98,11 @@ function ExamOptionAnimatedWrapper({
   const popScale = useRef(new Animated.Value(1)).current;
 
   useEffect(() => {
+    if (getGlobalReduceMotion()) {
+      popScale.setValue(1);
+      shakeX.setValue(0);
+      return;
+    }
     if (feedbackKind === 'correct') {
       popScale.setValue(0.96);
       Animated.sequence([
@@ -134,12 +148,14 @@ export function ExamPlayerScreen({
   onSaveDraft,
   onExit,
   onDiscardExit,
+  onOpenEditor,
   onUpdateQuizMeta,
   onComplete,
 }: ExamPlayerScreenProps) {
   const insets = useSafeAreaInsets();
   const { isTablet } = useResponsive();
   const { quiz, mode, questions } = session;
+  const isPreviewStudy = Boolean(session.isPreviewStudy);
 
   const [currentIndex, setCurrentIndex] = useState(() =>
     initialDraft ? Math.min(Math.max(0, initialDraft.currentIndex), Math.max(0, questions.length - 1)) : 0
@@ -177,6 +193,29 @@ export function ExamPlayerScreen({
   } | null>(null);
   const correctRingAnim = useRef(new Animated.Value(0)).current;
   const comboPopAnim = useRef(new Animated.Value(1)).current;
+  const bookmarkTiltAnim = useRef(new Animated.Value(0)).current;
+  const bookmarkScaleAnim = useRef(new Animated.Value(1)).current;
+  const flagTiltAnim = useRef(new Animated.Value(0)).current;
+  const timerPulseAnim = useRef(new Animated.Value(1)).current;
+
+  const triggerWiggle = (tiltAnim: Animated.Value, scaleAnim?: Animated.Value) => {
+    if (getGlobalReduceMotion()) return;
+    tiltAnim.setValue(0);
+    const seq: Animated.CompositeAnimation[] = [
+      Animated.sequence([
+        Animated.timing(tiltAnim, { toValue: -18, duration: 75, useNativeDriver: true }),
+        Animated.timing(tiltAnim, { toValue: 12, duration: 85, useNativeDriver: true }),
+        Animated.spring(tiltAnim, { toValue: 0, speed: 26, bounciness: 10, useNativeDriver: true }),
+      ]),
+    ];
+    if (scaleAnim) {
+      scaleAnim.setValue(0.84);
+      seq.push(
+        Animated.spring(scaleAnim, { toValue: 1, speed: 24, bounciness: 12, useNativeDriver: true })
+      );
+    }
+    Animated.parallel(seq).start();
+  };
 
   const triggerOptionFeedback = (qId: string, optionId: string, kind: 'correct' | 'wrong') => {
     setFeedbackPulse({ qId, optionId, kind });
@@ -233,6 +272,60 @@ export function ExamPlayerScreen({
   const [paletteFilter, setPaletteFilter] = useState<'all' | 'unanswered' | 'bookmarked'>('all');
   const [tutorContext, setTutorContext] = useState<AiTutorContext | null>(null);
   const [savedExplanationsMap, setSavedExplanationsMap] = useState<Record<string, string>>({});
+  const [toolsOpen, setToolsOpen] = useState(false);
+  const [toolsTab, setToolsTab] = useState<'calc' | 'scratch'>('calc');
+  const [scratchMap, setScratchMap] = useState<Record<string, string>>({});
+  const [splitViewPref, setSplitViewPref] = useState<'auto' | 'on' | 'off'>('auto');
+  const [zenToolsDrawerOpen, setZenToolsDrawerOpen] = useState(false);
+  const [toolsDrawerMounted, setToolsDrawerMounted] = useState(false);
+
+  // Fluid 60fps Layout & Control Center Animations
+  const toolsDrawerAnim = useRef(new Animated.Value(0)).current;
+  const layoutMorphAnim = useRef(new Animated.Value(1)).current;
+  const paletteSlideAnim = useRef(new Animated.Value(1)).current;
+  const isFirstLayoutRef = useRef(true);
+
+  const triggerNativeLayoutFluid = () => {
+    if (Platform.OS === 'ios') {
+      LayoutAnimation.configureNext({
+        duration: 280,
+        update: { type: LayoutAnimation.Types.spring, springDamping: 0.85 },
+        create: { type: LayoutAnimation.Types.easeInEaseOut, property: LayoutAnimation.Properties.opacity },
+        delete: { type: LayoutAnimation.Types.easeInEaseOut, property: LayoutAnimation.Properties.opacity },
+      });
+    }
+  };
+
+  useEffect(() => {
+    if (zenToolsDrawerOpen) {
+      setToolsDrawerMounted(true);
+      toolsDrawerAnim.setValue(0);
+      Animated.spring(toolsDrawerAnim, {
+        toValue: 1,
+        speed: 22,
+        bounciness: 5,
+        useNativeDriver: true,
+      }).start();
+    } else if (toolsDrawerMounted) {
+      Animated.timing(toolsDrawerAnim, {
+        toValue: 0,
+        duration: 165,
+        easing: Easing.in(Easing.cubic),
+        useNativeDriver: true,
+      }).start(({ finished }) => {
+        if (finished) setToolsDrawerMounted(false);
+      });
+    }
+  }, [zenToolsDrawerOpen]);
+
+  useEffect(() => {
+    Animated.timing(paletteSlideAnim, {
+      toValue: desktopPaletteOpen ? 1 : 0,
+      duration: 260,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: false,
+    }).start();
+  }, [desktopPaletteOpen]);
 
   const handleOpenAiTutor = () => {
     cancelAutoNext();
@@ -427,8 +520,35 @@ export function ExamPlayerScreen({
     onUpdateQuizMeta({ ...quiz, questions: updatedQuestions });
   };
 
+  const isLowTimer = mode === 'exam' && totalSeconds > 0 && remainingSeconds <= 60;
+  useEffect(() => {
+    if (!isLowTimer || getGlobalReduceMotion()) {
+      timerPulseAnim.setValue(1);
+      return;
+    }
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(timerPulseAnim, {
+          toValue: 1.045,
+          duration: 520,
+          easing: Easing.inOut(Easing.sin),
+          useNativeDriver: true,
+        }),
+        Animated.timing(timerPulseAnim, {
+          toValue: 1,
+          duration: 520,
+          easing: Easing.inOut(Easing.sin),
+          useNativeDriver: true,
+        }),
+      ])
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [isLowTimer]);
+
   const toggleBookmark = (qId: string) => {
     haptics.playSelect();
+    triggerWiggle(bookmarkTiltAnim, bookmarkScaleAnim);
     const nextVal = !bookmarkedIds[qId];
     setBookmarkedIds(prev => ({ ...prev, [qId]: nextVal }));
     syncQuestionMeta(qId, { bookmarked: nextVal });
@@ -436,6 +556,7 @@ export function ExamPlayerScreen({
 
   const toggleRevision = (qId: string) => {
     haptics.playSelect();
+    triggerWiggle(flagTiltAnim);
     const nextVal = !revisionIds[qId];
     setRevisionIds(prev => ({ ...prev, [qId]: nextVal }));
     syncQuestionMeta(qId, { savedForRevision: nextVal });
@@ -455,12 +576,25 @@ export function ExamPlayerScreen({
   };
 
   const handleSelectOption = (optionId: string) => {
+    if (isPreviewStudy) {
+      // Study/Preview mode for unanswered quizzes: allow picking/changing provisional choice freely
+      haptics.playSelect();
+      setAnswers(prev => ({
+        ...prev,
+        [currentQ.id]: prev[currentQ.id] === optionId ? null : optionId,
+      }));
+      return;
+    }
     if (mode === 'practice' && lockedPractice[currentQ.id]) return;
 
     const nextAnswers = { ...answers, [currentQ.id]: optionId };
     setAnswers(nextAnswers);
 
     if (mode === 'practice') {
+      if (!currentQ.correctOptionId) {
+        haptics.playSelect();
+        return;
+      }
       setLockedPractice(prev => ({ ...prev, [currentQ.id]: true }));
       const isRight = evaluateQuestionAnswer(currentQ, optionId);
       if (isRight) {
@@ -559,13 +693,40 @@ export function ExamPlayerScreen({
   const optionsHiddenNow =
     hideOptionsMode && !revealedQuestions[currentQ.id] && !isPracticeLocked;
 
-  // Use 2x2 Bento option cards when all options are concise on iPad/Web
+  // Use Split-View (sticky question/table left, answers right) on wide screens for long/table cases
+  const currentHasTableOrLongCase = useMemo(
+    () => hasStructuredTable(currentQ.content) || currentQ.content.length >= 460,
+    [currentQ.content]
+  );
+  const useCaseSplitView = useMemo(() => {
+    if (!isTablet) return false;
+    if (splitViewPref === 'on') return true;
+    if (splitViewPref === 'off') return false;
+    return currentHasTableOrLongCase;
+  }, [isTablet, splitViewPref, currentHasTableOrLongCase]);
+
+  // Smooth Split-View & Inspector Layout Morph Animation
+  useEffect(() => {
+    if (isFirstLayoutRef.current) {
+      isFirstLayoutRef.current = false;
+      return;
+    }
+    layoutMorphAnim.setValue(0);
+    Animated.spring(layoutMorphAnim, {
+      toValue: 1,
+      tension: 115,
+      friction: 14,
+      useNativeDriver: true,
+    }).start();
+  }, [useCaseSplitView, desktopPaletteOpen, hideOptionsMode]);
+
+  // Use 2x2 Bento option cards when all options are concise on iPad/Web (not in narrow split column)
   const useTwoColOptions = useMemo(() => {
-    if (!isTablet || activeQType !== 'multiple_choice' || currentQ.options.length !== 4) {
+    if (!isTablet || useCaseSplitView || activeQType !== 'multiple_choice' || currentQ.options.length !== 4) {
       return false;
     }
     return currentQ.options.every(o => o.text.trim().length <= 54 && !o.text.includes('\n'));
-  }, [isTablet, activeQType, currentQ.options]);
+  }, [isTablet, useCaseSplitView, activeQType, currentQ.options]);
 
   // Fixed Cross-Platform Exit & Submit handlers (work 100% on Web, iPadOS & iOS!)
   const handlePressExit = () => {
@@ -593,13 +754,14 @@ export function ExamPlayerScreen({
 
       if (e.key === 'Escape') {
         e.preventDefault();
-        if (submitModalOpen) setSubmitModalOpen(false);
+        if (toolsOpen) setToolsOpen(false);
+        else if (submitModalOpen) setSubmitModalOpen(false);
         else if (exitModalOpen) setExitModalOpen(false);
         else if (paletteOpen) setPaletteOpen(false);
         else handlePressExit();
         return;
       }
-      if (exitModalOpen || submitModalOpen || paletteOpen) return;
+      if (exitModalOpen || submitModalOpen || paletteOpen || toolsOpen) return;
 
       if (e.key === 'ArrowRight') {
         e.preventDefault();
@@ -613,6 +775,10 @@ export function ExamPlayerScreen({
       } else if (e.key.toLowerCase() === 'n') {
         e.preventDefault();
         setNoteBoxOpen(v => !v);
+      } else if (e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setToolsTab('calc');
+        setToolsOpen(v => !v);
       } else if (
         (activeQType === 'multiple_choice' || activeQType === 'true_false') &&
         !optionsHiddenNow
@@ -835,9 +1001,14 @@ export function ExamPlayerScreen({
                     styles.paletteCell,
                     {
                       backgroundColor: bg,
-                      borderColor: cellBorder,
                       transform: [{ scale: hovered ? 1.07 : 1 }],
                     },
+                    isCurrent &&
+                      (Platform.OS === 'web'
+                        ? ({
+                            boxShadow: `0 6px 14px -4px ${hexToRgba(colors.primary, 0.55)}`,
+                          } as unknown as ViewStyle)
+                        : undefined),
                     Platform.OS === 'web'
                       ? ({ cursor: 'pointer', transition: 'transform 130ms ease' } as unknown as ViewStyle)
                       : undefined,
@@ -846,8 +1017,8 @@ export function ExamPlayerScreen({
               >
                 <Text
                   style={{
-                    fontSize: 12.5,
-                    fontWeight: isCurrent ? '700' : '600',
+                    fontSize: 13,
+                    fontWeight: isCurrent ? '800' : '600',
                     color: txt,
                     fontVariant: ['tabular-nums'],
                   }}
@@ -859,12 +1030,6 @@ export function ExamPlayerScreen({
             );
           })}
         </ScrollView>
-
-        {isTablet && Platform.OS === 'web' && (
-          <Text style={{ fontSize: 11, color: colors.textMuted, textAlign: 'center' }}>
-            Phím A–D chọn · ← → chuyển câu
-          </Text>
-        )}
       </View>
     );
   };
@@ -878,25 +1043,50 @@ export function ExamPlayerScreen({
       {/* Polished Classic 3-Zone Top Header */}
       <View style={styles.topBarOuter}>
         <View style={[styles.topBarInner, !isTablet && { paddingHorizontal: 14, paddingVertical: 10 }]}>
-          {/* Left: Rounded Close Pill + Quiz Title */}
+          {/* Left: Crisp Elevated Close + Quiz Title */}
           <View style={styles.topLeft}>
-            <HoverPillButton
-              colors={colors}
-              variant="glass"
-              onPress={handlePressExit}
-              contentStyle={styles.closeBtnCircle}
+            <Pressable
+              onPress={() => {
+                haptics.playSelect();
+                handlePressExit();
+              }}
+              style={({ pressed }) => [
+                styles.headerSquareBtn,
+                { backgroundColor: colors.card, opacity: pressed ? 0.7 : 1 },
+                Platform.OS === 'web'
+                  ? ({
+                      cursor: 'pointer',
+                      boxShadow: colors.isDark
+                        ? '0 2px 8px rgba(0,0,0,0.4)'
+                        : '0 2px 8px rgba(15,23,42,0.06)',
+                    } as unknown as ViewStyle)
+                  : softShadow(colors.isDark, 'sm'),
+              ]}
             >
               <Ionicons name="close" size={18} color={colors.text} />
-            </HoverPillButton>
+            </Pressable>
 
-            <View style={{ flex: 1, minWidth: 0 }}>
-              <Text style={{ fontSize: 14.5, fontWeight: '600', color: colors.text }} numberOfLines={1}>
+            <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
+              <Text
+                style={{
+                  fontSize: 15.5,
+                  fontWeight: '700',
+                  color: colors.text,
+                  letterSpacing: -0.25,
+                }}
+                numberOfLines={1}
+              >
                 {quiz.title}
               </Text>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                 <View style={[styles.modeDot, { backgroundColor: accent }]} />
-                <Text style={{ fontSize: 11.5, color: colors.textMuted }} numberOfLines={1}>
-                  {subject?.name || 'Ôn thi'} · {mode === 'practice' ? 'Luyện tập' : 'Thi thử'}
+                <Text style={{ fontSize: 12, color: colors.textMuted }} numberOfLines={1}>
+                  {subject?.name || 'Ôn thi'} ·{' '}
+                  {isPreviewStudy
+                    ? 'Đọc đề & Tự nháp'
+                    : mode === 'practice'
+                    ? 'Luyện tập'
+                    : 'Thi thử'}
                 </Text>
               </View>
             </View>
@@ -932,20 +1122,25 @@ export function ExamPlayerScreen({
           {/* Right: Timer + Palette Toggle + Submit Pill */}
           <View style={styles.topRight}>
             {mode === 'exam' && totalSeconds > 0 && (
-              <View
+              <Animated.View
                 style={[
                   styles.timerPill,
                   {
                     backgroundColor:
                       remainingSeconds < 120 ? colors.dangerSoft : colors.card,
+                    transform: [{ scale: timerPulseAnim }],
                   },
                 ]}
               >
-                <Ionicons
-                  name="time-outline"
-                  size={15}
-                  color={remainingSeconds < 120 ? colors.danger : colors.primary}
-                />
+                {isLowTimer ? (
+                  <LivePulseDot color={colors.danger} size={7} active />
+                ) : (
+                  <Ionicons
+                    name="time-outline"
+                    size={15}
+                    color={remainingSeconds < 120 ? colors.danger : colors.primary}
+                  />
+                )}
                 <Text
                   style={{
                     fontSize: 13,
@@ -956,39 +1151,126 @@ export function ExamPlayerScreen({
                 >
                   {formatDuration(remainingSeconds)}
                 </Text>
-              </View>
+              </Animated.View>
             )}
 
-            {isTablet && (
-              <HoverPillButton
-                colors={colors}
-                variant="glass"
+            {/* Floating Calculator & Scratchpad trigger */}
+            <Pressable
+              onPress={() => {
+                haptics.playSelect();
+                setToolsTab('calc');
+                setToolsOpen(true);
+              }}
+              style={({ pressed }) => [
+                styles.headerSquareBtn,
+                {
+                  backgroundColor: toolsOpen ? colors.primarySoft : colors.card,
+                  opacity: pressed ? 0.72 : 1,
+                },
+                Platform.OS === 'web'
+                  ? ({
+                      cursor: 'pointer',
+                      boxShadow: colors.isDark
+                        ? '0 2px 8px rgba(0,0,0,0.4)'
+                        : '0 2px 8px rgba(15,23,42,0.06)',
+                    } as unknown as ViewStyle)
+                  : softShadow(colors.isDark, 'sm'),
+              ]}
+            >
+              <Ionicons
+                name="calculator-outline"
+                size={16.5}
+                color={toolsOpen || scratchMap[currentQ.id] ? accent : colors.textSecondary}
+              />
+            </Pressable>
+
+            {/* Single Calm Zen Tools Menu Trigger */}
+            <Pressable
+              onPress={() => {
+                haptics.playSelect();
+                setZenToolsDrawerOpen(v => !v);
+              }}
+              style={({ pressed }) => [
+                styles.headerSquareBtn,
+                {
+                  backgroundColor: zenToolsDrawerOpen ? colors.primarySoft : colors.card,
+                  opacity: pressed ? 0.72 : 1,
+                },
+                Platform.OS === 'web'
+                  ? ({
+                      cursor: 'pointer',
+                      boxShadow: colors.isDark
+                        ? '0 2px 8px rgba(0,0,0,0.4)'
+                        : '0 2px 8px rgba(15,23,42,0.06)',
+                    } as unknown as ViewStyle)
+                  : softShadow(colors.isDark, 'sm'),
+              ]}
+            >
+              <Ionicons
+                name="ellipsis-horizontal"
+                size={17}
+                color={zenToolsDrawerOpen ? colors.primary : colors.textSecondary}
+              />
+            </Pressable>
+
+            {isPreviewStudy ? (
+              <Pressable
                 onPress={() => {
                   haptics.playSelect();
-                  setDesktopPaletteOpen(v => !v);
+                  if (onOpenEditor) onOpenEditor(quiz);
+                  else onExit();
                 }}
-                contentStyle={[
-                  styles.paletteToggleIconBtn,
-                  desktopPaletteOpen && { backgroundColor: colors.primarySoft },
+                style={({ pressed }) => [
+                  styles.headerPrimaryBtnWrap,
+                  { opacity: pressed ? 0.85 : 1 },
+                  Platform.OS === 'web'
+                    ? ({
+                        cursor: 'pointer',
+                        boxShadow: `0 6px 16px -4px ${hexToRgba(colors.primary, 0.5)}`,
+                      } as unknown as ViewStyle)
+                    : undefined,
                 ]}
               >
-                <Ionicons
-                  name="grid-outline"
-                  size={15}
-                  color={desktopPaletteOpen ? colors.primary : colors.textSecondary}
-                />
-              </HoverPillButton>
+                <LinearGradient
+                  colors={[hexToRgba(colors.primary, 0.88), colors.primary]}
+                  start={{ x: 0, y: 0 }}
+                  end={{ x: 1, y: 1 }}
+                  style={styles.headerPrimaryBtn}
+                >
+                  <Ionicons name="sparkles" size={15} color="#FFFFFF" />
+                  <Text style={{ color: '#FFFFFF', fontSize: 13.5, fontWeight: '700' }}>
+                    {isTablet ? 'Gắn Đ/A · AI Giải' : 'Gắn Đ/A'}
+                  </Text>
+                </LinearGradient>
+              </Pressable>
+            ) : (
+              <Pressable
+                onPress={() => {
+                  haptics.playSelect();
+                  handlePressSubmit();
+                }}
+                style={({ pressed }) => [
+                  styles.headerPrimaryBtnWrap,
+                  { opacity: pressed ? 0.85 : 1 },
+                  Platform.OS === 'web'
+                    ? ({
+                        cursor: 'pointer',
+                        boxShadow: `0 6px 16px -4px ${hexToRgba(colors.primary, 0.5)}`,
+                      } as unknown as ViewStyle)
+                    : undefined,
+                ]}
+              >
+                <LinearGradient
+                  colors={[hexToRgba(colors.primary, 0.88), colors.primary]}
+                  start={{ x: 0, y: 0 }}
+                  end={{ x: 1, y: 1 }}
+                  style={styles.headerPrimaryBtn}
+                >
+                  <Ionicons name="checkmark-done" size={16} color="#FFFFFF" />
+                  <Text style={{ color: '#FFFFFF', fontSize: 13.5, fontWeight: '700' }}>Nộp bài</Text>
+                </LinearGradient>
+              </Pressable>
             )}
-
-            <HoverPillButton
-              colors={colors}
-              variant="primary"
-              onPress={handlePressSubmit}
-              contentStyle={styles.submitPillBtn}
-            >
-              <Ionicons name="checkmark-done" size={16} color="#FFFFFF" />
-              <Text style={{ color: '#FFFFFF', fontSize: 13, fontWeight: '600' }}>Nộp bài</Text>
-            </HoverPillButton>
           </View>
         </View>
 
@@ -999,9 +1281,219 @@ export function ExamPlayerScreen({
               percent={progressPct}
               fillColor={accent}
               trackColor={colors.cardAlt}
-              height={4}
+              height={3.5}
             />
           </View>
+        )}
+
+        {/* Floating Apple Control Center Dock (Smooth Spring Enter/Exit) */}
+        {toolsDrawerMounted && (
+          <Animated.View
+            style={{
+              paddingHorizontal: isTablet ? 24 : 14,
+              paddingBottom: 10,
+              alignItems: 'center',
+              opacity: toolsDrawerAnim,
+              transform: [
+                {
+                  translateY: toolsDrawerAnim.interpolate({
+                    inputRange: [0, 1],
+                    outputRange: [-10, 0],
+                  }),
+                },
+                {
+                  scale: toolsDrawerAnim.interpolate({
+                    inputRange: [0, 1],
+                    outputRange: [0.96, 1],
+                  }),
+                },
+              ],
+            }}
+          >
+            <View
+              style={[
+                styles.controlCenterIsland,
+                { backgroundColor: colors.card },
+                Platform.OS === 'web'
+                  ? ({
+                      boxShadow: colors.isDark
+                        ? '0 14px 36px -8px rgba(0,0,0,0.68)'
+                        : '0 14px 36px -10px rgba(15,23,42,0.12), 0 2px 6px rgba(15,23,42,0.04)',
+                    } as unknown as ViewStyle)
+                  : softShadow(colors.isDark, 'md'),
+              ]}
+            >
+              {/* Group 1: Visual Sliding Layout Switcher (Dọc | Chia đôi) on iPad / Web */}
+              {isTablet && (
+                <>
+                  <SlidingSegmentedControl
+                    options={[
+                      {
+                        id: 'off',
+                        label: 'Dọc',
+                        icon: <Ionicons name="albums-outline" size={14} color={colors.textMuted} />,
+                        activeIcon: (
+                          <Ionicons name="albums-outline" size={14} color={colors.primary} />
+                        ),
+                      },
+                      {
+                        id: 'on',
+                        label: 'Chia đôi',
+                        icon: (
+                          <Ionicons
+                            name="swap-horizontal-outline"
+                            size={14}
+                            color={colors.textMuted}
+                          />
+                        ),
+                        activeIcon: (
+                          <Ionicons
+                            name="swap-horizontal-outline"
+                            size={14}
+                            color={colors.primary}
+                          />
+                        ),
+                      },
+                    ]}
+                    value={useCaseSplitView ? 'on' : 'off'}
+                    onChange={next => {
+                      triggerNativeLayoutFluid();
+                      setSplitViewPref(next);
+                    }}
+                    trackBg={colors.cardAlt}
+                    activeBg={colors.card}
+                    activeTextColor={colors.text}
+                    inactiveTextColor={colors.textSecondary}
+                    height={32}
+                    padding={3}
+                    borderRadius={11}
+                    intrinsic
+                  />
+
+                  <View style={[styles.controlDivider, { backgroundColor: colors.separator }]} />
+                </>
+              )}
+
+              {/* Group 2: Tactile Control Center Toggles */}
+              {[
+                ...(isTablet
+                  ? [
+                      {
+                        key: 'palette',
+                        label: 'Bảng câu',
+                        icon: 'grid-outline' as const,
+                        active: desktopPaletteOpen,
+                        tint: colors.primary,
+                        onPress: () => {
+                          haptics.playSelect();
+                          triggerNativeLayoutFluid();
+                          setDesktopPaletteOpen(v => !v);
+                        },
+                      },
+                    ]
+                  : []),
+                {
+                  key: 'auto',
+                  label: 'Tự chuyển',
+                  icon: 'flash' as const,
+                  active: autoNext,
+                  tint: colors.success,
+                  onPress: () => {
+                    haptics.playSelect();
+                    setAutoNext(v => !v);
+                    if (autoNext) cancelAutoNext();
+                  },
+                },
+                {
+                  key: 'hide',
+                  label: 'Che đáp án',
+                  icon: hideOptionsMode ? ('eye-off-outline' as const) : ('eye-outline' as const),
+                  active: hideOptionsMode,
+                  tint: colors.info,
+                  onPress: () => {
+                    haptics.playSelect();
+                    triggerNativeLayoutFluid();
+                    setHideOptionsMode(v => !v);
+                  },
+                },
+                {
+                  key: 'flag',
+                  label: revisionIds[currentQ.id] ? 'Đã gắn cờ' : 'Gắn cờ',
+                  icon: revisionIds[currentQ.id] ? ('flag' as const) : ('flag-outline' as const),
+                  active: Boolean(revisionIds[currentQ.id]),
+                  tint: colors.warning,
+                  onPress: () => toggleRevision(currentQ.id),
+                },
+              ].map(tool => (
+                <Pressable
+                  key={tool.key}
+                  onPress={tool.onPress}
+                  style={({ pressed }) => [
+                    styles.controlTile,
+                    {
+                      backgroundColor: tool.active
+                        ? hexToRgba(tool.tint, colors.isDark ? 0.2 : 0.12)
+                        : 'transparent',
+                      opacity: pressed ? 0.7 : 1,
+                      transform: [{ scale: pressed ? 0.96 : 1 }],
+                    },
+                    Platform.OS === 'web'
+                      ? ({
+                          cursor: 'pointer',
+                          transition: 'background-color 150ms ease, transform 120ms ease',
+                        } as unknown as ViewStyle)
+                      : undefined,
+                  ]}
+                >
+                  {tool.key === 'flag' ? (
+                    <Animated.View
+                      style={{
+                        transform: [
+                          {
+                            rotate: flagTiltAnim.interpolate({
+                              inputRange: [-20, 20],
+                              outputRange: ['-20deg', '20deg'],
+                            }),
+                          },
+                        ],
+                      }}
+                    >
+                      <Ionicons
+                        name={tool.icon}
+                        size={14.5}
+                        color={tool.active ? tool.tint : colors.textSecondary}
+                      />
+                    </Animated.View>
+                  ) : (
+                    <Ionicons
+                      name={tool.icon}
+                      size={14.5}
+                      color={tool.active ? tool.tint : colors.textSecondary}
+                    />
+                  )}
+                  <Text
+                    style={{
+                      fontSize: 12.5,
+                      fontWeight: tool.active ? '700' : '500',
+                      color: tool.active ? tool.tint : colors.textSecondary,
+                    }}
+                  >
+                    {tool.label}
+                  </Text>
+                  {tool.active && (
+                    <View
+                      style={{
+                        width: 5.5,
+                        height: 5.5,
+                        borderRadius: 3,
+                        backgroundColor: tool.tint,
+                      }}
+                    />
+                  )}
+                </Pressable>
+              ))}
+            </View>
+          </Animated.View>
         )}
       </View>
 
@@ -1025,7 +1517,15 @@ export function ExamPlayerScreen({
           ]}
           showsVerticalScrollIndicator={false}
         >
-          <View style={styles.stageColumn}>
+          <View
+            style={[
+              styles.stageColumn,
+              useCaseSplitView && { maxWidth: 1120 },
+              Platform.OS === 'web'
+                ? ({ transition: 'max-width 280ms cubic-bezier(0.22, 1, 0.36, 1)' } as unknown as ViewStyle)
+                : undefined,
+            ]}
+          >
             {/* Attached Passage Card */}
             {currentPassage && (
               <SpotlightCard
@@ -1068,6 +1568,56 @@ export function ExamPlayerScreen({
               </SpotlightCard>
             )}
 
+            {/* Compact 1-Line Preview / Unanswered Study Strip */}
+            {isPreviewStudy && (
+              <View
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: 10,
+                  paddingHorizontal: 14,
+                  paddingVertical: 10,
+                  borderRadius: 15,
+                  backgroundColor: hexToRgba(colors.warning, colors.isDark ? 0.14 : 0.09),
+                }}
+              >
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 9, flex: 1 }}>
+                  <Ionicons name="book-outline" size={16} color={colors.warning} />
+                  <Text style={{ fontSize: 13, color: colors.text, flex: 1 }} numberOfLines={1}>
+                    <Text style={{ fontWeight: '700' }}>Chế độ Đọc & Tự nháp</Text>
+                    <Text style={{ color: colors.textSecondary }}>
+                      {' '}· Bộ đề chưa gắn đáp án
+                    </Text>
+                  </Text>
+                </View>
+                {onOpenEditor && (
+                  <Pressable
+                    onPress={() => {
+                      haptics.playSelect();
+                      onOpenEditor(quiz);
+                    }}
+                    style={({ pressed }) => [
+                      {
+                        paddingHorizontal: 12,
+                        paddingVertical: 6,
+                        borderRadius: 10,
+                        backgroundColor: colors.card,
+                        opacity: pressed ? 0.72 : 1,
+                      },
+                      Platform.OS === 'web'
+                        ? ({ cursor: 'pointer' } as unknown as ViewStyle)
+                        : undefined,
+                    ]}
+                  >
+                    <Text style={{ fontSize: 12.5, fontWeight: '700', color: colors.primary }}>
+                      AI tự giải →
+                    </Text>
+                  </Pressable>
+                )}
+              </View>
+            )}
+
             {/* Animated Question Stage */}
             <ScreenTransition
               transitionKey={`q-${currentQ.id}-${currentIndex}`}
@@ -1075,224 +1625,175 @@ export function ExamPlayerScreen({
               style={NO_FLEX_STYLE}
             >
               <View style={{ gap: 16 }}>
-                {/* ELEVATED HERO QUESTION CARD (Subtle Accent Aura + Top Glass Rim + Unified Tool Capsule) */}
+                <View
+                  style={
+                    useCaseSplitView
+                      ? { flexDirection: 'row', alignItems: 'flex-start', gap: 18 }
+                      : { gap: 16 }
+                  }
+                >
+                {/* Animated Question Sheet — Fluidly morphs when switching Vertical ↔ Split */}
+                <Animated.View
+                  style={[
+                    useCaseSplitView ? { flex: 1.28, minWidth: 0 } : undefined,
+                    {
+                      opacity: layoutMorphAnim.interpolate({
+                        inputRange: [0, 1],
+                        outputRange: [0.55, 1],
+                      }),
+                      transform: [
+                        {
+                          translateX: layoutMorphAnim.interpolate({
+                            inputRange: [0, 1],
+                            outputRange: [useCaseSplitView ? -22 : 0, 0],
+                          }),
+                        },
+                        {
+                          translateY: layoutMorphAnim.interpolate({
+                            inputRange: [0, 1],
+                            outputRange: [useCaseSplitView ? 0 : -14, 0],
+                          }),
+                        },
+                        {
+                          scale: layoutMorphAnim.interpolate({
+                            inputRange: [0, 1],
+                            outputRange: [0.97, 1],
+                          }),
+                        },
+                      ],
+                    },
+                  ]}
+                >
                 <SpotlightCard
                   colors={colors}
                   accentColor={accent}
-                  ambientCorner
                   hoverLift={false}
                   borderRadius={24}
-                  contentStyle={[
-                    styles.questionHeroCard,
-                    { borderTopWidth: 1, borderTopColor: topRimHighlight },
-                  ]}
+                  contentStyle={styles.questionHeroCard}
                 >
                   <LinearGradient
-                    colors={[hexToRgba(accent, colors.isDark ? 0.12 : 0.08), 'transparent']}
-                    start={{ x: 0, y: 0 }}
-                    end={{ x: 0.75, y: 1 }}
                     pointerEvents="none"
-                    style={styles.absFill}
+                    colors={[
+                      hexToRgba(accent, colors.isDark ? 0.13 : 0.065),
+                      hexToRgba(accent, 0),
+                    ]}
+                    start={{ x: 0, y: 0 }}
+                    end={{ x: 0.75, y: 0.9 }}
+                    style={{
+                      position: 'absolute',
+                      top: 0,
+                      left: 0,
+                      right: 0,
+                      height: 92,
+                    }}
                   />
 
-                  {/* Clean Top Row: Question Index Badge + Unified Glass Tool Capsule */}
+                  {/* Quiet 1-Line Header: Question Badge + Bookmark */}
                   <View style={styles.spaceBetween}>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
                       <View
-                        style={[
-                          styles.qNumBadge,
-                          {
-                            backgroundColor: hexToRgba(accent, colors.isDark ? 0.18 : 0.12),
-                            borderColor: hexToRgba(accent, 0.25),
-                          },
-                        ]}
+                        style={{
+                          paddingHorizontal: 11,
+                          paddingVertical: 4.5,
+                          borderRadius: 9,
+                          backgroundColor: hexToRgba(accent, colors.isDark ? 0.2 : 0.12),
+                        }}
                       >
                         <Text
                           style={{
-                            fontSize: 12,
+                            fontSize: 12.5,
                             fontWeight: '700',
                             color: accent,
                             fontVariant: ['tabular-nums'],
                           }}
                         >
-                          CÂU {String(currentIndex + 1).padStart(2, '0')} / {questions.length}
+                          Câu {currentIndex + 1} / {questions.length}
                         </Text>
                       </View>
 
                       {mode === 'practice' && comboStreak >= 2 && (
                         <Animated.View
-                          style={[
-                            styles.qNumBadge,
-                            {
-                              backgroundColor: colors.warningSoft,
-                              borderColor: hexToRgba(colors.warning, 0.25),
-                              flexDirection: 'row',
-                              alignItems: 'center',
-                              gap: 4,
-                              transform: [{ scale: comboPopAnim }],
-                            },
-                          ]}
+                          style={{
+                            flexDirection: 'row',
+                            alignItems: 'center',
+                            gap: 5,
+                            paddingHorizontal: 9,
+                            paddingVertical: 4,
+                            borderRadius: 9,
+                            backgroundColor: hexToRgba(colors.warning, colors.isDark ? 0.2 : 0.13),
+                            transform: [{ scale: comboPopAnim }],
+                          }}
                         >
-                          <Ionicons name="flame" size={13} color={colors.warning} />
+                          <Ionicons name="flame" size={13.5} color={colors.warning} />
                           <Text
                             style={{
-                              fontSize: 11.5,
+                              fontSize: 12,
                               fontWeight: '700',
                               color: colors.warning,
                               fontVariant: ['tabular-nums'],
                             }}
                           >
-                            {comboStreak} liên tiếp
+                            Chuỗi x{comboStreak}
                           </Text>
                         </Animated.View>
                       )}
 
                       {autoNextPending && (
-                        <HoverPillButton
-                          colors={colors}
-                          variant="subtle"
-                          onPress={cancelAutoNext}
-                          contentStyle={[
-                            styles.microPill,
-                            { backgroundColor: colors.warningSoft },
-                          ]}
-                        >
-                          <Ionicons name="time-outline" size={12} color={colors.warning} />
-                          <Text style={{ fontSize: 11.5, fontWeight: '600', color: colors.warning }}>
-                            Tự chuyển... (Hủy)
+                        <Pressable onPress={cancelAutoNext} hitSlop={6}>
+                          <Text style={{ fontSize: 12.5, fontWeight: '600', color: colors.warning }}>
+                            · Tự chuyển (chạm dừng)
                           </Text>
-                        </HoverPillButton>
+                        </Pressable>
                       )}
                     </View>
 
-                    {/* Unified Sleek Utility Capsule (replaces 4 scattered pills!) */}
-                    <View
+                    <Pressable
+                      hitSlop={8}
+                      onPress={() => toggleBookmark(currentQ.id)}
                       style={[
-                        styles.heroToolCapsule,
                         {
-                          backgroundColor: colors.isDark
-                            ? 'rgba(255,255,255,0.045)'
-                            : 'rgba(15,23,42,0.04)',
-                          borderColor: colors.border,
+                          width: 34,
+                          height: 34,
+                          borderRadius: 10,
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          backgroundColor: bookmarkedIds[currentQ.id]
+                            ? colors.warningSoft
+                            : 'transparent',
                         },
+                        Platform.OS === 'web'
+                          ? ({ cursor: 'pointer' } as unknown as ViewStyle)
+                          : undefined,
                       ]}
                     >
-                      <Pressable
-                        hitSlop={4}
-                        onPress={() => {
-                          haptics.playSelect();
-                          setAutoNext(v => !v);
-                          if (autoNext) cancelAutoNext();
+                      <Animated.View
+                        style={{
+                          transform: [
+                            { scale: bookmarkScaleAnim },
+                            {
+                              rotate: bookmarkTiltAnim.interpolate({
+                                inputRange: [-20, 20],
+                                outputRange: ['-20deg', '20deg'],
+                              }),
+                            },
+                          ],
                         }}
-                        style={[
-                          styles.toolIconChip,
-                          autoNext && { backgroundColor: colors.primarySoft },
-                          Platform.OS === 'web'
-                            ? ({ cursor: 'pointer' } as unknown as ViewStyle)
-                            : undefined,
-                        ]}
-                      >
-                        <Ionicons
-                          name="flash"
-                          size={12.5}
-                          color={autoNext ? colors.primary : colors.textMuted}
-                        />
-                        {isTablet && (
-                          <Text
-                            style={{
-                              fontSize: 11.5,
-                              fontWeight: '600',
-                              color: autoNext ? colors.primary : colors.textMuted,
-                            }}
-                          >
-                            Auto
-                          </Text>
-                        )}
-                      </Pressable>
-
-                      <Pressable
-                        hitSlop={4}
-                        onPress={() => {
-                          haptics.playSelect();
-                          setHideOptionsMode(v => !v);
-                        }}
-                        style={[
-                          styles.toolIconChip,
-                          hideOptionsMode && { backgroundColor: colors.infoSoft },
-                          Platform.OS === 'web'
-                            ? ({ cursor: 'pointer' } as unknown as ViewStyle)
-                            : undefined,
-                        ]}
-                      >
-                        <Ionicons
-                          name={hideOptionsMode ? 'eye-off-outline' : 'eye-outline'}
-                          size={13.5}
-                          color={hideOptionsMode ? colors.info : colors.textMuted}
-                        />
-                        {isTablet && (
-                          <Text
-                            style={{
-                              fontSize: 11.5,
-                              fontWeight: '600',
-                              color: hideOptionsMode ? colors.info : colors.textMuted,
-                            }}
-                          >
-                            Che Đ/A
-                          </Text>
-                        )}
-                      </Pressable>
-
-                      <View style={[styles.toolSep, { backgroundColor: colors.separator }]} />
-
-                      <Pressable
-                        hitSlop={4}
-                        onPress={() => toggleBookmark(currentQ.id)}
-                        style={[
-                          styles.toolIconOnly,
-                          bookmarkedIds[currentQ.id] && { backgroundColor: colors.warningSoft },
-                          Platform.OS === 'web'
-                            ? ({ cursor: 'pointer' } as unknown as ViewStyle)
-                            : undefined,
-                        ]}
                       >
                         <Ionicons
                           name={bookmarkedIds[currentQ.id] ? 'bookmark' : 'bookmark-outline'}
-                          size={14}
+                          size={18}
                           color={bookmarkedIds[currentQ.id] ? colors.warning : colors.textMuted}
                         />
-                      </Pressable>
-
-                      <Pressable
-                        hitSlop={4}
-                        onPress={() => toggleRevision(currentQ.id)}
-                        style={[
-                          styles.toolIconOnly,
-                          revisionIds[currentQ.id] && { backgroundColor: colors.dangerSoft },
-                          Platform.OS === 'web'
-                            ? ({ cursor: 'pointer' } as unknown as ViewStyle)
-                            : undefined,
-                        ]}
-                      >
-                        <Ionicons
-                          name={revisionIds[currentQ.id] ? 'flag' : 'flag-outline'}
-                          size={14}
-                          color={revisionIds[currentQ.id] ? colors.danger : colors.textMuted}
-                        />
-                      </Pressable>
-                    </View>
+                      </Animated.View>
+                    </Pressable>
                   </View>
 
-                  {/* Crisp Editorial Question Stem */}
-                  <MathText
+                  {/* Generous Legible Question Stem */}
+                  <RichQuestionContent
                     text={currentQ.content}
                     colors={colors}
-                    style={{
-                      fontSize: examFontSize + (isTablet ? 4 : 1.5),
-                      fontWeight: '600',
-                      lineHeight: Math.round((examFontSize + (isTablet ? 4 : 1.5)) * 1.5),
-                      color: colors.text,
-                      letterSpacing: -0.25,
-                    }}
+                    accentColor={accent}
+                    fontSize={examFontSize + (isTablet ? 3 : 1.5)}
                   />
 
                   {currentQ.imageUrl && (
@@ -1303,8 +1804,40 @@ export function ExamPlayerScreen({
                     />
                   )}
                 </SpotlightCard>
+                </Animated.View>
 
-                {/* ANSWER OPTIONS AREA */}
+                {/* ANIMATED ANSWER OPTIONS AREA — Symmetric Spring Morph on Split/Layout Change */}
+                <Animated.View
+                  style={[
+                    useCaseSplitView ? { flex: 0.92, minWidth: 0, gap: 12 } : { gap: 12 },
+                    {
+                      opacity: layoutMorphAnim.interpolate({
+                        inputRange: [0, 1],
+                        outputRange: [0.5, 1],
+                      }),
+                      transform: [
+                        {
+                          translateX: layoutMorphAnim.interpolate({
+                            inputRange: [0, 1],
+                            outputRange: [useCaseSplitView ? 26 : 0, 0],
+                          }),
+                        },
+                        {
+                          translateY: layoutMorphAnim.interpolate({
+                            inputRange: [0, 1],
+                            outputRange: [useCaseSplitView ? 0 : 18, 0],
+                          }),
+                        },
+                        {
+                          scale: layoutMorphAnim.interpolate({
+                            inputRange: [0, 1],
+                            outputRange: [0.97, 1],
+                          }),
+                        },
+                      ],
+                    },
+                  ]}
+                >
                 {optionsHiddenNow ? (
                   <SpotlightCard
                     colors={colors}
@@ -1346,30 +1879,34 @@ export function ExamPlayerScreen({
                               ? opt.id
                               : opt.id[0];
 
-                          let optAccent = accent;
+                          const optionPalette = ['#007AFF', '#34C759', '#FF9500', '#AF52DE'];
+                          const letterIdx = Math.max(0, ['A', 'B', 'C', 'D'].indexOf(visualLetter));
+                          const baseOptColor = optionPalette[letterIdx % optionPalette.length];
+
+                          let optAccent = baseOptColor;
                           let cardTint: string | undefined;
-                          let borderColor = 'transparent';
-                          let badgeBg = colors.cardAlt;
-                          let badgeTxt = colors.textSecondary;
+                          let washColor: string | null = null;
+                          let badgeBg = hexToRgba(baseOptColor, colors.isDark ? 0.18 : 0.11);
+                          let badgeTxt = baseOptColor;
 
                           if (isPracticeLocked) {
                             if (isCorrectOpt) {
                               optAccent = colors.success;
                               cardTint = colors.successSoft;
-                              borderColor = colors.success;
+                              washColor = colors.success;
                               badgeBg = colors.success;
                               badgeTxt = '#FFFFFF';
                             } else if (selected && !isCorrectOpt) {
                               optAccent = colors.danger;
                               cardTint = colors.dangerSoft;
-                              borderColor = colors.danger;
+                              washColor = colors.danger;
                               badgeBg = colors.danger;
                               badgeTxt = '#FFFFFF';
                             }
                           } else if (selected) {
                             optAccent = colors.primary;
                             cardTint = colors.primarySoft;
-                            borderColor = colors.primary;
+                            washColor = colors.primary;
                             badgeBg = colors.primary;
                             badgeTxt = '#FFFFFF';
                           }
@@ -1387,10 +1924,25 @@ export function ExamPlayerScreen({
                               width={useTwoColOptions ? '48.9%' : '100%'}
                               feedbackKind={feedbackKind}
                             >
+                              <View
+                                {...(Platform.OS === 'web'
+                                  ? ({
+                                      onContextMenu: (e: { preventDefault: () => void }) => {
+                                        if (!isPracticeLocked) {
+                                          e.preventDefault();
+                                          handleToggleEliminate(opt.id);
+                                        }
+                                      },
+                                    } as unknown as object)
+                                  : {})}
+                              >
                               <SpotlightCard
                                 colors={colors}
                                 accentColor={optAccent}
                                 onPress={() => handleSelectOption(opt.id)}
+                                onLongPress={() => {
+                                  if (!isPracticeLocked) handleToggleEliminate(opt.id);
+                                }}
                                 borderRadius={20}
                                 hoverLift={!isPracticeLocked}
                                 style={{
@@ -1399,16 +1951,24 @@ export function ExamPlayerScreen({
                                 }}
                                 contentStyle={[
                                   styles.optionCard,
-                                  isTablet && { minHeight: 72, paddingHorizontal: 18, paddingVertical: 16 },
-                                  { borderTopWidth: 1, borderTopColor: topRimHighlight },
+                                  isTablet && { minHeight: 74, paddingHorizontal: 20, paddingVertical: 18 },
                                   cardTint ? { backgroundColor: cardTint } : undefined,
-                                  borderColor !== 'transparent'
-                                    ? { borderWidth: 1.5, borderColor, borderTopColor: borderColor }
-                                    : undefined,
                                 ]}
                               >
+                                {washColor && (
+                                  <LinearGradient
+                                    pointerEvents="none"
+                                    colors={[
+                                      hexToRgba(washColor, colors.isDark ? 0.2 : 0.12),
+                                      hexToRgba(washColor, 0),
+                                    ]}
+                                    start={{ x: 0, y: 0 }}
+                                    end={{ x: 1, y: 1 }}
+                                    style={StyleSheet.absoluteFill}
+                                  />
+                                )}
                                 <View style={[styles.optKey, { backgroundColor: badgeBg }]}>
-                                  <Text style={{ fontSize: 13.5, fontWeight: '700', color: badgeTxt }}>
+                                  <Text style={{ fontSize: 14.5, fontWeight: '800', color: badgeTxt }}>
                                     {visualLetter}
                                   </Text>
                                 </View>
@@ -1418,11 +1978,11 @@ export function ExamPlayerScreen({
                                     text={opt.text}
                                     colors={colors}
                                     style={{
-                                      fontSize: Math.max(14.5, examFontSize - 0.5 + (isTablet ? 1 : 0)),
+                                      fontSize: Math.max(15.5, examFontSize + (isTablet ? 1.5 : 0.5)),
                                       fontWeight:
                                         selected || (isPracticeLocked && isCorrectOpt) ? '600' : '400',
                                       lineHeight: Math.round(
-                                        Math.max(14.5, examFontSize - 0.5 + (isTablet ? 1 : 0)) * 1.48
+                                        Math.max(15.5, examFontSize + (isTablet ? 1.5 : 0.5)) * 1.5
                                       ),
                                       color: colors.text,
                                       textDecorationLine:
@@ -1431,14 +1991,14 @@ export function ExamPlayerScreen({
                                   />
                                 </View>
 
-                                {!isPracticeLocked && (
+                                {!isPracticeLocked && eliminated && (
                                   <TouchableOpacity
                                     hitSlop={10}
                                     onPress={() => handleToggleEliminate(opt.id)}
-                                    style={[styles.elimBtn, { opacity: eliminated ? 0.9 : 0.36 }]}
+                                    style={styles.elimBtn}
                                   >
                                     <Ionicons
-                                      name={eliminated ? 'refresh-outline' : 'remove-circle-outline'}
+                                      name="refresh-outline"
                                       size={16}
                                       color={colors.textMuted}
                                     />
@@ -1479,6 +2039,7 @@ export function ExamPlayerScreen({
                                   <Ionicons name="close-circle" size={22} color={colors.danger} />
                                 )}
                               </SpotlightCard>
+                              </View>
                             </ExamOptionAnimatedWrapper>
                           );
                         })}
@@ -1601,8 +2162,6 @@ export function ExamPlayerScreen({
                                         : pickedRight
                                         ? colors.successSoft
                                         : colors.cardAlt,
-                                      borderWidth: active ? 1.5 : 0,
-                                      borderColor: active ? colors.primary : 'transparent',
                                     },
                                   ]}
                                 >
@@ -1636,11 +2195,9 @@ export function ExamPlayerScreen({
                                   style={[
                                     styles.matchBox,
                                     {
-                                      backgroundColor: colors.cardAlt,
-                                      borderWidth: activeMatchLeftId ? 1 : 0,
-                                      borderColor: activeMatchLeftId
-                                        ? hexToRgba(colors.primary, 0.45)
-                                        : 'transparent',
+                                      backgroundColor: activeMatchLeftId
+                                        ? colors.primarySoft
+                                        : colors.cardAlt,
                                     },
                                   ]}
                                 >
@@ -1671,7 +2228,7 @@ export function ExamPlayerScreen({
 
                     {/* EXPLANATION CARD + DEDICATED AI TUTOR LAUNCHER (Practice Mode after answering) */}
                     {isPracticeLocked && (
-                      <View style={{ gap: 10 }}>
+                      <FadeInSlide key={`expl-${currentQ.id}`} delay={20} offsetY={12} style={{ gap: 10 }}>
                         {(savedExplanationsMap[currentQ.id] || currentQ.explanation) ? (
                           <View
                             style={[
@@ -1731,48 +2288,112 @@ export function ExamPlayerScreen({
                           </Text>
                           <Ionicons name="chevron-forward" size={13} color={colors.primary} />
                         </HoverPillButton>
+                      </FadeInSlide>
+                    )}
+                    {/* Quick Preview-Mode AI Tutor + Scratchpad bar */}
+                    {isPreviewStudy && (
+                      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 2 }}>
+                        <Pressable
+                          onPress={() => {
+                            haptics.playSelect();
+                            handleOpenAiTutor();
+                          }}
+                          style={({ pressed }) => [
+                            styles.studyToolChip,
+                            { backgroundColor: colors.primarySoft, opacity: pressed ? 0.75 : 1 },
+                            Platform.OS === 'web'
+                              ? ({ cursor: 'pointer' } as unknown as ViewStyle)
+                              : undefined,
+                          ]}
+                        >
+                          <Ionicons name="sparkles" size={15} color={colors.primary} />
+                          <Text style={{ fontSize: 13, fontWeight: '700', color: colors.primary }}>
+                            Nhờ Gia sư AI giải câu này
+                          </Text>
+                        </Pressable>
+
+                        <Pressable
+                          onPress={() => {
+                            haptics.playSelect();
+                            setToolsTab('scratch');
+                            setToolsOpen(true);
+                          }}
+                          style={({ pressed }) => [
+                            styles.studyToolChip,
+                            { backgroundColor: colors.card, opacity: pressed ? 0.75 : 1 },
+                            Platform.OS === 'web'
+                              ? ({
+                                  cursor: 'pointer',
+                                  boxShadow: colors.isDark
+                                    ? '0 2px 8px rgba(0,0,0,0.4)'
+                                    : '0 2px 8px rgba(15,23,42,0.06)',
+                                } as unknown as ViewStyle)
+                              : softShadow(colors.isDark, 'sm'),
+                          ]}
+                        >
+                          <Ionicons name="pencil-outline" size={14.5} color={colors.textSecondary} />
+                          <Text style={{ fontSize: 13, fontWeight: '600', color: colors.textSecondary }}>
+                            {scratchMap[currentQ.id] ? 'Mở giấy nháp (đã ghi)' : 'Mở giấy nháp'}
+                          </Text>
+                        </Pressable>
                       </View>
                     )}
                   </>
                 )}
+                </Animated.View>
+                </View>
 
-                {/* POLISHED INLINE NAVIGATION BAR */}
+                {/* SLEEK STUDIO NAVIGATION BAR */}
                 <View style={styles.inlineNavRow}>
-                  <HoverPillButton
-                    colors={colors}
-                    variant="glass"
+                  <Pressable
+                    disabled={currentIndex === 0}
                     onPress={() => {
+                      haptics.playSelect();
                       if (currentIndex > 0) navigateTo(currentIndex - 1);
                     }}
-                    style={{ opacity: currentIndex === 0 ? 0.36 : 1 }}
-                    contentStyle={[styles.navPillBtn, !isTablet && { paddingHorizontal: 14 }]}
+                    style={({ pressed }) => [
+                      styles.navRectBtn,
+                      {
+                        backgroundColor: colors.card,
+                        opacity: currentIndex === 0 ? 0.35 : pressed ? 0.72 : 1,
+                      },
+                      Platform.OS === 'web'
+                        ? ({
+                            cursor: currentIndex === 0 ? 'default' : 'pointer',
+                            boxShadow: colors.isDark
+                              ? '0 2px 8px rgba(0,0,0,0.4)'
+                              : '0 2px 8px rgba(15,23,42,0.06)',
+                          } as unknown as ViewStyle)
+                        : softShadow(colors.isDark, 'sm'),
+                    ]}
                   >
                     <Ionicons name="chevron-back" size={17} color={colors.text} />
-                    <Text style={{ fontSize: 13.5, fontWeight: '600', color: colors.text }}>
+                    <Text style={{ fontSize: 14, fontWeight: '600', color: colors.text }}>
                       {isTablet ? 'Câu trước' : 'Trước'}
                     </Text>
-                  </HoverPillButton>
+                  </Pressable>
 
                   {!isTablet ? (
-                    <HoverPillButton
-                      colors={colors}
-                      variant="subtle"
-                      onPress={() => setPaletteOpen(true)}
-                      contentStyle={[
-                        styles.navPillBtn,
-                        { backgroundColor: colors.primarySoft, paddingHorizontal: 13 },
+                    <Pressable
+                      onPress={() => {
+                        haptics.playSelect();
+                        setPaletteOpen(true);
+                      }}
+                      style={[
+                        styles.navRectBtn,
+                        { backgroundColor: colors.primarySoft, paddingHorizontal: 14 },
                       ]}
                     >
                       <Ionicons name="grid-outline" size={15} color={colors.primary} />
-                      <Text style={{ fontSize: 13, fontWeight: '600', color: colors.primary }}>
+                      <Text style={{ fontSize: 13.5, fontWeight: '700', color: colors.primary }}>
                         {answeredCount}/{questions.length}
                       </Text>
-                    </HoverPillButton>
+                    </Pressable>
                   ) : (
                     <Text
                       style={{
-                        fontSize: 12,
-                        fontWeight: '500',
+                        fontSize: 13,
+                        fontWeight: '600',
                         color: colors.textMuted,
                         fontVariant: ['tabular-nums'],
                       }}
@@ -1781,64 +2402,70 @@ export function ExamPlayerScreen({
                     </Text>
                   )}
 
-                  <HoverPillButton
-                    colors={colors}
-                    variant="primary"
+                  <Pressable
                     onPress={() => {
+                      haptics.playSelect();
                       if (currentIndex < questions.length - 1) {
                         navigateTo(currentIndex + 1);
+                      } else if (isPreviewStudy) {
+                        if (onOpenEditor) onOpenEditor(quiz);
+                        else onExit();
                       } else {
                         handlePressSubmit();
                       }
                     }}
-                    contentStyle={[styles.navPillBtn, !isTablet && { paddingHorizontal: 14 }]}
+                    style={({ pressed }) => [
+                      {
+                        borderRadius: 13,
+                        overflow: 'hidden',
+                        opacity: pressed ? 0.85 : 1,
+                      },
+                      Platform.OS === 'web'
+                        ? ({
+                            cursor: 'pointer',
+                            boxShadow: `0 8px 18px -6px ${hexToRgba(colors.primary, 0.5)}`,
+                          } as unknown as ViewStyle)
+                        : undefined,
+                    ]}
                   >
-                    <Text style={{ fontSize: 13.5, fontWeight: '600', color: '#FFFFFF' }}>
-                      {currentIndex < questions.length - 1
-                        ? isTablet
-                          ? 'Câu tiếp theo'
-                          : 'Tiếp theo'
-                        : isTablet
-                        ? 'Hoàn tất & Nộp bài'
-                        : 'Nộp bài'}
-                    </Text>
-                    <Ionicons
-                      name={currentIndex < questions.length - 1 ? 'chevron-forward' : 'checkmark'}
-                      size={17}
-                      color="#FFFFFF"
-                    />
-                  </HoverPillButton>
+                    <LinearGradient
+                      colors={[hexToRgba(colors.primary, 0.88), colors.primary]}
+                      start={{ x: 0, y: 0 }}
+                      end={{ x: 1, y: 1 }}
+                      style={[styles.navRectBtn, { paddingHorizontal: isTablet ? 22 : 16 }]}
+                    >
+                      <Text style={{ fontSize: 14, fontWeight: '700', color: '#FFFFFF' }}>
+                        {currentIndex < questions.length - 1
+                          ? isTablet
+                            ? 'Câu tiếp theo'
+                            : 'Tiếp theo'
+                          : isPreviewStudy
+                          ? 'Hoàn tất đọc'
+                          : isTablet
+                          ? 'Hoàn tất & Nộp bài'
+                          : 'Nộp bài'}
+                      </Text>
+                      <Ionicons
+                        name={currentIndex < questions.length - 1 ? 'chevron-forward' : 'checkmark'}
+                        size={17}
+                        color="#FFFFFF"
+                      />
+                    </LinearGradient>
+                  </Pressable>
                 </View>
 
-                {/* SUBTLE DESKTOP KEYBOARD SHORTCUT HINT STRIP */}
+                {/* WHISPER-QUIET SINGLE-LINE KEYBOARD SHORTCUT CAPTION */}
                 {Platform.OS === 'web' && isTablet && (
-                  <View style={{ flexDirection: 'row', justifyContent: 'center', flexWrap: 'wrap', gap: 12, opacity: 0.72 }}>
-                    {[
-                      { k: 'A–D / 1–4', lbl: 'Chọn đáp án' },
-                      { k: '← / →', lbl: 'Chuyển câu' },
-                      { k: 'M', lbl: 'Đánh dấu' },
-                      { k: 'N', lbl: 'Ghi chú' },
-                      { k: 'Esc', lbl: 'Thoát' },
-                    ].map(sc => (
-                      <View key={sc.k} style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
-                        <View
-                          style={{
-                            paddingHorizontal: 6,
-                            paddingVertical: 2,
-                            borderRadius: 6,
-                            backgroundColor: colors.cardAlt,
-                            borderWidth: 1,
-                            borderColor: colors.separator,
-                          }}
-                        >
-                          <Text style={{ fontSize: 10.5, fontWeight: '700', color: colors.textSecondary }}>
-                            {sc.k}
-                          </Text>
-                        </View>
-                        <Text style={{ fontSize: 11, color: colors.textMuted }}>{sc.lbl}</Text>
-                      </View>
-                    ))}
-                  </View>
+                  <Text
+                    style={{
+                      fontSize: 11.5,
+                      color: colors.textMuted,
+                      textAlign: 'center',
+                      opacity: 0.72,
+                    }}
+                  >
+                    Phím tắt: A–D chọn đáp án · Chuột phải loại trừ · ← → chuyển câu · K máy tính · M đánh dấu · N ghi chú
+                  </Text>
                 )}
 
                 {/* REFINED COLLAPSIBLE MNEMONIC NOTE & TAGS */}
@@ -1847,8 +2474,14 @@ export function ExamPlayerScreen({
                     styles.noteCard,
                     {
                       backgroundColor: colors.card,
-                      borderColor: colors.border,
                     },
+                    Platform.OS === 'web'
+                      ? ({
+                          boxShadow: colors.isDark
+                            ? '0 4px 16px -4px rgba(0,0,0,0.42)'
+                            : '0 4px 16px -6px rgba(15,23,42,0.06)',
+                        } as unknown as ViewStyle)
+                      : softShadow(colors.isDark, 'sm'),
                   ]}
                 >
                   <Pressable
@@ -1863,14 +2496,25 @@ export function ExamPlayerScreen({
                         : undefined,
                     ]}
                   >
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                      <Ionicons name="pricetag-outline" size={15} color={accent} />
-                      <Text style={{ fontSize: 13, fontWeight: '600', color: colors.text }}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                      <View
+                        style={{
+                          width: 30,
+                          height: 30,
+                          borderRadius: 9,
+                          backgroundColor: hexToRgba(accent, colors.isDark ? 0.2 : 0.12),
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                        }}
+                      >
+                        <Ionicons name="pricetag-outline" size={14.5} color={accent} />
+                      </View>
+                      <Text style={{ fontSize: 13.5, fontWeight: '600', color: colors.text }}>
                         Ghi chú mẹo nhớ & Thẻ phân loại
                       </Text>
                       {(tagsMap[currentQ.id]?.length || 0) > 0 && (
                         <View style={[styles.tinyBadge, { backgroundColor: colors.primarySoft }]}>
-                          <Text style={{ fontSize: 11, fontWeight: '600', color: colors.primary }}>
+                          <Text style={{ fontSize: 11, fontWeight: '700', color: colors.primary }}>
                             {tagsMap[currentQ.id].length}
                           </Text>
                         </View>
@@ -1935,37 +2579,60 @@ export function ExamPlayerScreen({
           </View>
         </ScrollView>
 
-        {/* Right Floating Question Palette (Open by default on iPad / Web, sleek glass polish!) */}
-        {isTablet && desktopPaletteOpen && (
-          <View
-            style={[
-              styles.rightPaletteCard,
-              {
-                backgroundColor: colors.card,
-                borderColor: colors.border,
-                borderTopColor: topRimHighlight,
-                marginBottom: Math.max(insets.bottom + 14, 18),
-              },
-              softShadow(colors.isDark, 'sm'),
-            ]}
+        {/* Right Floating Question Palette — Fluid Slide-In/Out Inspector Animation */}
+        {isTablet && (
+          <Animated.View
+            pointerEvents={desktopPaletteOpen ? 'auto' : 'none'}
+            style={{
+              width: paletteSlideAnim.interpolate({
+                inputRange: [0, 1],
+                outputRange: [0, 286],
+              }),
+              marginLeft: paletteSlideAnim.interpolate({
+                inputRange: [0, 1],
+                outputRange: [-18, 0],
+              }),
+              opacity: paletteSlideAnim,
+              overflow: 'hidden',
+              marginBottom: Math.max(insets.bottom + 14, 18),
+            }}
           >
-            <View style={styles.spaceBetween}>
-              <Text style={{ fontSize: 14, fontWeight: '600', color: colors.text }}>
-                Bảng câu hỏi
-              </Text>
-              <Text
-                style={{
-                  fontSize: 12,
-                  fontWeight: '600',
-                  color: colors.textMuted,
-                  fontVariant: ['tabular-nums'],
-                }}
-              >
-                {answeredCount}/{questions.length}
-              </Text>
-            </View>
-            {renderPaletteContent()}
-          </View>
+            <Animated.View
+              style={[
+                styles.rightPaletteCard,
+                {
+                  flex: 1,
+                  backgroundColor: colors.card,
+                  transform: [
+                    {
+                      translateX: paletteSlideAnim.interpolate({
+                        inputRange: [0, 1],
+                        outputRange: [24, 0],
+                      }),
+                    },
+                  ],
+                },
+                softShadow(colors.isDark, 'sm'),
+              ]}
+            >
+              <View style={styles.spaceBetween}>
+                <Text style={{ fontSize: 14.5, fontWeight: '700', color: colors.text }}>
+                  Bảng câu hỏi
+                </Text>
+                <Text
+                  style={{
+                    fontSize: 12.5,
+                    fontWeight: '600',
+                    color: colors.textMuted,
+                    fontVariant: ['tabular-nums'],
+                  }}
+                >
+                  {answeredCount}/{questions.length}
+                </Text>
+              </View>
+              {renderPaletteContent()}
+            </Animated.View>
+          </Animated.View>
         )}
       </View>
 
@@ -2020,79 +2687,163 @@ export function ExamPlayerScreen({
             <BlurView intensity={26} tint={colors.isDark ? 'dark' : 'light'} style={styles.absFill} />
           )}
           <Pressable style={styles.absFill} onPress={() => setExitModalOpen(false)} />
-          <View
+          <SpringModalCard
             style={[
               styles.modalCard,
-              { maxWidth: 400, backgroundColor: colors.card },
-              softShadow(colors.isDark, 'lg'),
+              {
+                maxWidth: 380,
+                backgroundColor: colors.card,
+                padding: 26,
+                borderRadius: 26,
+                gap: 18,
+              },
+              Platform.OS === 'web'
+                ? ({
+                    boxShadow: colors.isDark
+                      ? '0 24px 60px -12px rgba(0,0,0,0.78)'
+                      : '0 24px 60px -16px rgba(15,23,42,0.18)',
+                  } as unknown as ViewStyle)
+                : softShadow(colors.isDark, 'lg'),
             ]}
           >
-            <View style={{ gap: 6 }}>
-              <Text style={[TYPO.title3, { color: colors.text }]}>Tạm dừng bài làm?</Text>
-              <Text style={{ fontSize: 13, color: colors.textMuted, lineHeight: 19 }}>
-                Bạn đã làm {answeredCount}/{questions.length} câu. Tiến trình được tự động lưu nháp để bạn quay lại làm tiếp bất cứ lúc nào.
+            <View style={{ alignItems: 'center', gap: 10 }}>
+              <View
+                style={{
+                  width: 52,
+                  height: 52,
+                  borderRadius: 16,
+                  backgroundColor: colors.primarySoft,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                <Ionicons name="pause-outline" size={24} color={colors.primary} />
+              </View>
+
+              <Text
+                style={{
+                  fontSize: 19,
+                  fontWeight: '700',
+                  color: colors.text,
+                  letterSpacing: -0.35,
+                  textAlign: 'center',
+                }}
+              >
+                Tạm dừng bài làm?
+              </Text>
+              <Text
+                style={{
+                  fontSize: 13.5,
+                  color: colors.textSecondary,
+                  lineHeight: 20,
+                  textAlign: 'center',
+                }}
+              >
+                Bạn đã trả lời {answeredCount}/{questions.length} câu. Tiến trình sẽ được giữ nguyên nếu lưu nháp.
               </Text>
             </View>
 
-            <View style={{ gap: 8, marginTop: 4 }}>
-              <HoverPillButton
-                colors={colors}
-                variant="primary"
-                onPress={() => setExitModalOpen(false)}
-                contentStyle={{ height: 42 }}
+            <View style={{ gap: 9 }}>
+              <Pressable
+                onPress={() => {
+                  haptics.playSelect();
+                  setExitModalOpen(false);
+                }}
+                style={({ pressed }) => [
+                  {
+                    height: 46,
+                    borderRadius: 14,
+                    backgroundColor: colors.primary,
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    opacity: pressed ? 0.86 : 1,
+                  },
+                  Platform.OS === 'web' ? ({ cursor: 'pointer' } as unknown as ViewStyle) : undefined,
+                ]}
               >
-                <Text style={{ color: '#FFFFFF', fontSize: 13.5, fontWeight: '600' }}>
+                <Text style={{ color: '#FFFFFF', fontSize: 14.5, fontWeight: '700' }}>
                   Tiếp tục làm bài
                 </Text>
-              </HoverPillButton>
+              </Pressable>
 
-              <HoverPillButton
-                colors={colors}
-                variant="subtle"
+              <Pressable
                 onPress={() => {
+                  haptics.playSelect();
                   onSaveDraft?.(buildCurrentDraft());
                   setExitModalOpen(false);
                   onExit();
                 }}
-                contentStyle={{ height: 40, backgroundColor: colors.primarySoft, gap: 6 }}
+                style={({ pressed }) => [
+                  {
+                    height: 44,
+                    borderRadius: 14,
+                    backgroundColor: colors.primarySoft,
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: 7,
+                    opacity: pressed ? 0.8 : 1,
+                  },
+                  Platform.OS === 'web' ? ({ cursor: 'pointer' } as unknown as ViewStyle) : undefined,
+                ]}
               >
-                <Ionicons name="bookmark-outline" size={15} color={colors.primary} />
-                <Text style={{ color: colors.primary, fontSize: 13, fontWeight: '600' }}>
+                <Ionicons name="bookmark-outline" size={16} color={colors.primary} />
+                <Text style={{ color: colors.primary, fontSize: 14, fontWeight: '600' }}>
                   Lưu nháp & Quay về
                 </Text>
-              </HoverPillButton>
+              </Pressable>
 
-              <View style={{ flexDirection: 'row', gap: 8 }}>
-                <HoverPillButton
-                  colors={colors}
-                  variant="subtle"
-                  onPress={finalizeSubmit}
-                  style={{ flex: 1 }}
-                  contentStyle={{ height: 38 }}
+              <View style={{ flexDirection: 'row', gap: 9, marginTop: 2 }}>
+                <Pressable
+                  onPress={() => {
+                    haptics.playSelect();
+                    finalizeSubmit();
+                  }}
+                  style={({ pressed }) => [
+                    {
+                      flex: 1,
+                      height: 42,
+                      borderRadius: 13,
+                      backgroundColor: colors.cardAlt,
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      opacity: pressed ? 0.78 : 1,
+                    },
+                    Platform.OS === 'web' ? ({ cursor: 'pointer' } as unknown as ViewStyle) : undefined,
+                  ]}
                 >
-                  <Text style={{ color: colors.text, fontSize: 12.5, fontWeight: '600' }}>
+                  <Text style={{ color: colors.text, fontSize: 13.5, fontWeight: '600' }}>
                     Nộp bài luôn
                   </Text>
-                </HoverPillButton>
+                </Pressable>
 
-                <HoverPillButton
-                  colors={colors}
-                  variant="subtle"
+                <Pressable
                   onPress={() => {
+                    haptics.playSelect();
                     setExitModalOpen(false);
                     if (onDiscardExit) onDiscardExit();
                     else onExit();
                   }}
-                  style={{ flex: 1 }}
-                  contentStyle={{ height: 38, backgroundColor: colors.dangerSoft }}
+                  style={({ pressed }) => [
+                    {
+                      flex: 1,
+                      height: 42,
+                      borderRadius: 13,
+                      backgroundColor: colors.dangerSoft,
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      opacity: pressed ? 0.78 : 1,
+                    },
+                    Platform.OS === 'web' ? ({ cursor: 'pointer' } as unknown as ViewStyle) : undefined,
+                  ]}
                 >
-                  <Text style={{ color: colors.danger, fontSize: 12.5, fontWeight: '600' }}>
+                  <Text style={{ color: colors.danger, fontSize: 13.5, fontWeight: '600' }}>
                     Hủy bài làm
                   </Text>
-                </HoverPillButton>
+                </Pressable>
               </View>
             </View>
-          </View>
+          </SpringModalCard>
         </View>
       </Modal>
 
@@ -2109,16 +2860,57 @@ export function ExamPlayerScreen({
             <BlurView intensity={26} tint={colors.isDark ? 'dark' : 'light'} style={styles.absFill} />
           )}
           <Pressable style={styles.absFill} onPress={() => setSubmitModalOpen(false)} />
-          <View
+          <SpringModalCard
             style={[
               styles.modalCard,
-              { maxWidth: 420, backgroundColor: colors.card },
-              softShadow(colors.isDark, 'lg'),
+              {
+                maxWidth: 400,
+                backgroundColor: colors.card,
+                padding: 26,
+                borderRadius: 26,
+                gap: 18,
+              },
+              Platform.OS === 'web'
+                ? ({
+                    boxShadow: colors.isDark
+                      ? '0 24px 60px -12px rgba(0,0,0,0.78)'
+                      : '0 24px 60px -16px rgba(15,23,42,0.18)',
+                  } as unknown as ViewStyle)
+                : softShadow(colors.isDark, 'lg'),
             ]}
           >
-            <View style={{ gap: 6 }}>
-              <Text style={[TYPO.title3, { color: colors.text }]}>Nộp bài & Xem kết quả?</Text>
-              <Text style={{ fontSize: 13, color: colors.textMuted, lineHeight: 19 }}>
+            <View style={{ alignItems: 'center', gap: 10 }}>
+              <View
+                style={{
+                  width: 52,
+                  height: 52,
+                  borderRadius: 16,
+                  backgroundColor: colors.successSoft,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                <Ionicons name="checkmark-done" size={24} color={colors.success} />
+              </View>
+              <Text
+                style={{
+                  fontSize: 19,
+                  fontWeight: '700',
+                  color: colors.text,
+                  letterSpacing: -0.35,
+                  textAlign: 'center',
+                }}
+              >
+                Nộp bài & Xem kết quả?
+              </Text>
+              <Text
+                style={{
+                  fontSize: 13.5,
+                  color: colors.textSecondary,
+                  lineHeight: 20,
+                  textAlign: 'center',
+                }}
+              >
                 {questions.length - answeredCount > 0
                   ? `Bạn vẫn còn ${questions.length - answeredCount} câu chưa trả lời.`
                   : 'Tuyệt vời! Bạn đã trả lời đầy đủ tất cả câu hỏi.'}
@@ -2127,51 +2919,75 @@ export function ExamPlayerScreen({
 
             <View style={styles.submitSummaryGrid}>
               <View style={[styles.submitStatBox, { backgroundColor: colors.cardAlt }]}>
-                <Text style={{ fontSize: 18, fontWeight: '700', color: colors.primary }}>
+                <Text style={{ fontSize: 20, fontWeight: '800', color: colors.primary }}>
                   {answeredCount}
                 </Text>
-                <Text style={{ fontSize: 11.5, color: colors.textMuted }}>Đã làm</Text>
+                <Text style={{ fontSize: 12, color: colors.textMuted }}>Đã làm</Text>
               </View>
               <View style={[styles.submitStatBox, { backgroundColor: colors.cardAlt }]}>
-                <Text style={{ fontSize: 18, fontWeight: '700', color: colors.text }}>
+                <Text style={{ fontSize: 20, fontWeight: '800', color: colors.text }}>
                   {questions.length - answeredCount}
                 </Text>
-                <Text style={{ fontSize: 11.5, color: colors.textMuted }}>Chưa làm</Text>
+                <Text style={{ fontSize: 12, color: colors.textMuted }}>Chưa làm</Text>
               </View>
               <View style={[styles.submitStatBox, { backgroundColor: colors.cardAlt }]}>
-                <Text style={{ fontSize: 18, fontWeight: '700', color: colors.warning }}>
+                <Text style={{ fontSize: 20, fontWeight: '800', color: colors.warning }}>
                   {Object.values(bookmarkedIds).filter(Boolean).length}
                 </Text>
-                <Text style={{ fontSize: 11.5, color: colors.textMuted }}>Đánh dấu</Text>
+                <Text style={{ fontSize: 12, color: colors.textMuted }}>Đánh dấu</Text>
               </View>
             </View>
 
-            <View style={{ flexDirection: 'row', gap: 8, marginTop: 4 }}>
-              <HoverPillButton
-                colors={colors}
-                variant="subtle"
-                onPress={() => setSubmitModalOpen(false)}
-                style={{ flex: 1 }}
-                contentStyle={{ height: 42 }}
+            <View style={{ flexDirection: 'row', gap: 10 }}>
+              <Pressable
+                onPress={() => {
+                  haptics.playSelect();
+                  setSubmitModalOpen(false);
+                }}
+                style={({ pressed }) => [
+                  {
+                    flex: 1,
+                    height: 44,
+                    borderRadius: 14,
+                    backgroundColor: colors.cardAlt,
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    opacity: pressed ? 0.72 : 1,
+                  },
+                  Platform.OS === 'web' ? ({ cursor: 'pointer' } as unknown as ViewStyle) : undefined,
+                ]}
               >
-                <Text style={{ color: colors.text, fontSize: 13.5, fontWeight: '600' }}>
+                <Text style={{ color: colors.textSecondary, fontSize: 14, fontWeight: '600' }}>
                   Làm tiếp
                 </Text>
-              </HoverPillButton>
-              <HoverPillButton
-                colors={colors}
-                variant="primary"
-                onPress={finalizeSubmit}
-                style={{ flex: 1 }}
-                contentStyle={{ gap: 6, height: 42 }}
+              </Pressable>
+              <Pressable
+                onPress={() => {
+                  haptics.playSelect();
+                  finalizeSubmit();
+                }}
+                style={({ pressed }) => [
+                  {
+                    flex: 1,
+                    height: 44,
+                    borderRadius: 14,
+                    backgroundColor: colors.primary,
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: 6,
+                    opacity: pressed ? 0.85 : 1,
+                  },
+                  Platform.OS === 'web' ? ({ cursor: 'pointer' } as unknown as ViewStyle) : undefined,
+                ]}
               >
-                <Ionicons name="checkmark-done" size={16} color="#FFFFFF" />
-                <Text style={{ color: '#FFFFFF', fontSize: 13.5, fontWeight: '600' }}>
+                <Ionicons name="checkmark-done" size={17} color="#FFFFFF" />
+                <Text style={{ color: '#FFFFFF', fontSize: 14, fontWeight: '700' }}>
                   Nộp bài ngay
                 </Text>
-              </HoverPillButton>
+              </Pressable>
             </View>
-          </View>
+          </SpringModalCard>
         </View>
       </Modal>
 
@@ -2182,6 +2998,23 @@ export function ExamPlayerScreen({
         colors={colors}
         onClose={() => setTutorContext(null)}
         onSaveExplanation={handleSaveAiExplanationToQuiz}
+      />
+
+      {/* Floating Calculator & Quick Scratchpad */}
+      <ExamToolsModal
+        visible={toolsOpen}
+        initialTab={toolsTab}
+        questionLabel={`Câu ${currentIndex + 1}`}
+        scratchText={scratchMap[currentQ.id] || ''}
+        onChangeScratch={txt =>
+          setScratchMap(prev => ({
+            ...prev,
+            [currentQ.id]: txt,
+          }))
+        }
+        colors={colors}
+        accentColor={accent}
+        onClose={() => setToolsOpen(false)}
       />
     </View>
   );
@@ -2212,6 +3045,44 @@ const styles = StyleSheet.create({
     gap: 14,
   },
   topLeft: { flexDirection: 'row', alignItems: 'center', gap: 12, flex: 1, minWidth: 0 },
+  headerSquareBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  headerPrimaryBtnWrap: {
+    borderRadius: 12,
+    overflow: 'hidden',
+  },
+  headerPrimaryBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingHorizontal: 16,
+    height: 38,
+    borderRadius: 12,
+  },
+  studyToolChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
+    paddingHorizontal: 14,
+    height: 38,
+    borderRadius: 12,
+  },
+  navRectBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingHorizontal: 18,
+    height: 44,
+    borderRadius: 13,
+  },
   closeBtnCircle: { width: 38, height: 38 },
   modeDot: { width: 6.5, height: 6.5, borderRadius: 3.5 },
   topCenterProgress: {
@@ -2227,11 +3098,50 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    paddingHorizontal: 12,
+    paddingHorizontal: 13,
     height: 38,
-    borderRadius: 999,
+    borderRadius: 12,
   },
   submitPillBtn: { gap: 6, paddingHorizontal: 16, height: 38 },
+
+  // Floating Apple Control Center Dock
+  controlCenterIsland: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    padding: 6,
+    borderRadius: 18,
+  },
+  layoutSegTrack: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 3,
+    borderRadius: 12,
+    gap: 2,
+  },
+  layoutSegBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 11,
+    height: 30,
+    borderRadius: 9.5,
+  },
+  controlDivider: {
+    width: StyleSheet.hairlineWidth,
+    height: 22,
+    marginHorizontal: 3,
+  },
+  controlTile: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 12,
+    height: 34,
+    borderRadius: 12,
+  },
 
   // Workspace
   workspaceShell: {
@@ -2257,7 +3167,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 11,
     paddingVertical: 5,
     borderRadius: 999,
-    borderWidth: 1,
   },
   microPill: { gap: 5, paddingHorizontal: 10, height: 28 },
   heroToolCapsule: {
@@ -2267,7 +3176,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 5,
     paddingVertical: 3,
     borderRadius: 999,
-    borderWidth: 1,
   },
   toolIconChip: {
     flexDirection: 'row',
@@ -2318,8 +3226,8 @@ const styles = StyleSheet.create({
     minHeight: 64,
   },
   optKey: {
-    width: 34,
-    height: 34,
+    width: 36,
+    height: 36,
     borderRadius: 11,
     alignItems: 'center',
     justifyContent: 'center',
@@ -2364,7 +3272,6 @@ const styles = StyleSheet.create({
   // Refined Collapsible Note Card
   noteCard: {
     borderRadius: 20,
-    borderWidth: 1,
     overflow: 'hidden',
   },
   noteHeader: {
@@ -2381,7 +3288,6 @@ const styles = StyleSheet.create({
   rightPaletteCard: {
     width: 286,
     borderRadius: 24,
-    borderWidth: 1,
     padding: 18,
     gap: 14,
   },
@@ -2394,7 +3300,6 @@ const styles = StyleSheet.create({
     gap: 5,
     paddingVertical: 7,
     borderRadius: 12,
-    borderWidth: 1,
   },
   paletteFilterTrack: {
     flexDirection: 'row',
@@ -2418,7 +3323,6 @@ const styles = StyleSheet.create({
     width: 44,
     height: 40,
     borderRadius: 12,
-    borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
     position: 'relative',

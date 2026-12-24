@@ -32,7 +32,11 @@ import {
   softShadow,
   useResponsive,
 } from '../theme/theme';
-import { BouncePressable, ScreenTransition } from '../components/AnimatedPrimitives';
+import {
+  BouncePressable,
+  ScreenTransition,
+  SlidingSegmentedControl,
+} from '../components/AnimatedPrimitives';
 import { HoverPillButton } from '../components/LuxuryPrimitives';
 import {
   ThemeTransitionOverlay,
@@ -516,9 +520,10 @@ export function SettingsScreen({
                         styles.miniDeviceFrame,
                         {
                           backgroundColor: pColors.bg,
-                          borderColor: isSelected ? colors.primary : colors.separator,
-                          borderWidth: isSelected ? 2 : 1,
+                          borderColor: isSelected ? colors.primary : 'transparent',
+                          borderWidth: isSelected ? 2 : 0,
                         },
+                        softShadow(colors.isDark, 'sm'),
                       ]}
                     >
                       <View style={[styles.miniDeviceSidebar, { backgroundColor: pColors.sidebarBg }]}>
@@ -602,7 +607,7 @@ export function SettingsScreen({
                 }}
               >
                 <LinearGradient
-                  colors={['#6366F1', '#7C3AED', '#38BDF8', '#34D399', '#F59E0B']}
+                  colors={['#007AFF', '#5856D6', '#34C759', '#FF9500', '#FF2D55']}
                   start={{ x: 0, y: 0 }}
                   end={{ x: 1, y: 1 }}
                   style={styles.accentFill}
@@ -728,37 +733,23 @@ export function SettingsScreen({
 
             <View style={styles.iosRow}>
               <Text style={[styles.iosRowLabel, { color: colors.text }]}>Tốc độ chuyển câu</Text>
-              <View style={[styles.iosMiniSeg, { backgroundColor: colors.cardAlt }]}>
-                {([1, 2, 3] as const).map(sec => {
-                  const active = autoSec === sec;
-                  return (
-                    <Pressable
-                      key={sec}
-                      onPress={() => {
-                        haptics.playSelect();
-                        onUpdateSettings({ autoNextSeconds: sec });
-                      }}
-                      style={[
-                        styles.iosMiniSegBtn,
-                        active && { backgroundColor: colors.card },
-                        Platform.OS === 'web'
-                          ? ({ cursor: 'pointer' } as unknown as ViewStyle)
-                          : undefined,
-                      ]}
-                    >
-                      <Text
-                        style={{
-                          fontSize: 12.5,
-                          fontWeight: active ? '600' : '500',
-                          color: active ? colors.text : colors.textMuted,
-                        }}
-                      >
-                        {sec}s
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
+              <SlidingSegmentedControl
+                options={[
+                  { id: '1', label: '1s' },
+                  { id: '2', label: '2s' },
+                  { id: '3', label: '3s' },
+                ]}
+                value={String(autoSec)}
+                onChange={next => onUpdateSettings({ autoNextSeconds: Number(next) as 1 | 2 | 3 })}
+                trackBg={colors.cardAlt}
+                activeBg={colors.card}
+                activeTextColor={colors.text}
+                inactiveTextColor={colors.textMuted}
+                height={28}
+                padding={3}
+                borderRadius={10}
+                style={{ width: 138 }}
+              />
             </View>
 
             <View style={[styles.iosInsetDivider, { backgroundColor: colors.separator }]} />
@@ -781,6 +772,25 @@ export function SettingsScreen({
                 value={settings.soundEnabled ?? true}
                 onValueChange={v => onUpdateSettings({ soundEnabled: v })}
                 activeColor={colors.success}
+                inactiveColor={colors.isDark ? 'rgba(255,255,255,0.16)' : 'rgba(15,23,42,0.14)'}
+              />
+            </View>
+
+            <View style={[styles.iosInsetDivider, { backgroundColor: colors.separator }]} />
+
+            <View style={styles.iosRow}>
+              <View style={{ flex: 1, gap: 2 }}>
+                <Text style={[styles.iosRowLabel, { color: colors.text }]}>
+                  Giảm hiệu ứng chuyển động
+                </Text>
+                <Text style={{ fontSize: 11.5, color: colors.textMuted }}>
+                  Tắt hoạt ảnh lật thẻ, rung & trượt để phản hồi tức thì
+                </Text>
+              </View>
+              <IosToggleSwitch
+                value={Boolean(settings.reduceMotion)}
+                onValueChange={v => onUpdateSettings({ reduceMotion: v })}
+                activeColor={colors.primary}
                 inactiveColor={colors.isDark ? 'rgba(255,255,255,0.16)' : 'rgba(15,23,42,0.14)'}
               />
             </View>
@@ -1154,10 +1164,7 @@ export function SettingsScreen({
             isTablet ? styles.windowCard : styles.mobileSheetCard,
             {
               backgroundColor: colors.bg,
-              borderWidth: 1,
-              borderColor: colors.isDark
-                ? 'rgba(255, 255, 255, 0.10)'
-                : 'rgba(15, 23, 42, 0.08)',
+              borderWidth: 0,
               opacity: modalOpacity,
               transform: [{ translateY: modalSlideY }, { scale: modalScale }],
               ...(isTablet

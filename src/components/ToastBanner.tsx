@@ -160,7 +160,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 10,
     borderRadius: 999,
-    borderWidth: 1,
     maxWidth: 460,
     overflow: 'hidden',
     shadowColor: '#000',

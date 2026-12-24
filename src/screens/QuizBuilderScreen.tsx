@@ -10,6 +10,7 @@ import {
   Switch,
   Image,
   ActivityIndicator,
+  Animated,
   Platform,
   StyleSheet,
   ViewStyle,
@@ -17,6 +18,7 @@ import {
 import * as ImagePicker from 'expo-image-picker';
 import * as DocumentPicker from 'expo-document-picker';
 import { BlurView } from 'expo-blur';
+import { LinearGradient } from 'expo-linear-gradient';
 import Ionicons from '../components/AppIcon';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
@@ -42,10 +44,22 @@ import {
   isQuestionReady,
   parseSmartQuestions,
   parseAnswerKeyString,
+  deduplicateQuestions,
 } from '../utils/parser';
+import {
+  SmartImportWorkbenchModal,
+  SmartImportCommitPayload,
+} from '../components/SmartImportWorkbenchModal';
 import { MathText } from '../components/MathText';
+import { RichQuestionContent, hasStructuredTable } from '../components/RichQuestionContent';
 import { SlideOcrScanner } from '../components/SlideOcrScannerModal';
 import { SpotlightCard, HoverPillButton } from '../components/LuxuryPrimitives';
+import {
+  SlidingSegmentedControl,
+  SpringModalCard,
+  ShimmerSweep,
+  getGlobalReduceMotion,
+} from '../components/AnimatedPrimitives';
 import { haptics } from '../utils/haptics';
 import { extractTextFromDocument, readFileAsBase64 } from '../utils/documentExtractor';
 import {
@@ -68,7 +82,116 @@ type BuilderStep = 1 | 2 | 3 | 4;
 const WEB_INPUT_CLEAN =
   Platform.OS === 'web' ? ({ outlineStyle: 'none' } as unknown as object) : undefined;
 
-const OPTION_ACCENTS = ['#6366F1', '#0EA5E9', '#F59E0B', '#EC4899'];
+const OPTION_ACCENTS = ['#007AFF', '#34C759', '#FF9500', '#AF52DE'];
+
+/** Crisp Custom Apple iOS Toggle Switch with native Animated.spring physics. */
+function StudioToggleSwitch({
+  value,
+  onValueChange,
+  activeColor,
+  inactiveColor,
+}: {
+  value: boolean;
+  onValueChange: (next: boolean) => void;
+  activeColor: string;
+  inactiveColor: string;
+}) {
+  const thumbX = useRef(new Animated.Value(value ? 20 : 0)).current;
+
+  useEffect(() => {
+    if (getGlobalReduceMotion()) {
+      thumbX.setValue(value ? 20 : 0);
+      return;
+    }
+    Animated.spring(thumbX, {
+      toValue: value ? 20 : 0,
+      speed: 28,
+      bounciness: 6,
+      useNativeDriver: true,
+    }).start();
+  }, [value]);
+
+  return (
+    <Pressable
+      onPress={() => {
+        haptics.playSelect();
+        onValueChange(!value);
+      }}
+      style={[
+        {
+          width: 48,
+          height: 28,
+          borderRadius: 14,
+          padding: 3,
+          justifyContent: 'center',
+          backgroundColor: value ? activeColor : inactiveColor,
+        },
+        Platform.OS === 'web'
+          ? ({
+              cursor: 'pointer',
+              transition: 'background-color 180ms ease',
+            } as unknown as ViewStyle)
+          : undefined,
+      ]}
+    >
+      <Animated.View
+        style={[
+          {
+            width: 22,
+            height: 22,
+            borderRadius: 11,
+            backgroundColor: '#FFFFFF',
+            transform: [{ translateX: thumbX }],
+          },
+          Platform.OS === 'web'
+            ? ({
+                boxShadow: '0 2px 6px rgba(0,0,0,0.22)',
+              } as unknown as ViewStyle)
+            : {
+                shadowColor: '#000',
+                shadowOffset: { width: 0, height: 1 },
+                shadowOpacity: 0.22,
+                shadowRadius: 3,
+                elevation: 2,
+              },
+        ]}
+      />
+    </Pressable>
+  );
+}
+
+/** Tactile spring highlight wrapper when toggling an option as the correct answer. */
+function BuilderOptionPopWrapper({
+  isCorrect,
+  width,
+  children,
+}: {
+  isCorrect: boolean;
+  width: '48.8%' | '100%';
+  children: React.ReactNode;
+}) {
+  const scale = useRef(new Animated.Value(1)).current;
+  const prevRef = useRef(isCorrect);
+
+  useEffect(() => {
+    if (isCorrect && !prevRef.current && !getGlobalReduceMotion()) {
+      scale.setValue(0.965);
+      Animated.spring(scale, {
+        toValue: 1,
+        speed: 24,
+        bounciness: 10,
+        useNativeDriver: true,
+      }).start();
+    }
+    prevRef.current = isCorrect;
+  }, [isCorrect]);
+
+  return (
+    <Animated.View style={{ width, transform: [{ scale }] }}>
+      {children}
+    </Animated.View>
+  );
+}
 
 const SAMPLE_IMPORT_TEXT = `Câu 1: Thủ đô của Việt Nam là thành phố nào?
 A. TP. Hồ Chí Minh
@@ -155,8 +278,9 @@ export function QuizBuilderScreen({
   const [aiDifficulty, setAiDifficulty] = useState<'easy' | 'medium' | 'hard'>('medium');
   const [isGeneratingAi, setIsGeneratingAi] = useState(false);
 
-  // Batch AI Auto-Explain Modal state
+  // Batch AI Studio Modal state (Explain + Auto-Solve + Auto-Tag)
   const [batchExplainOpen, setBatchExplainOpen] = useState(false);
+  const [batchAiMode, setBatchAiMode] = useState<'explain' | 'solve' | 'tag'>('explain');
   const [batchExplainOnlyMissing, setBatchExplainOnlyMissing] = useState(true);
   const [batchExplainRunning, setBatchExplainRunning] = useState(false);
   const [batchExplainProgress, setBatchExplainProgress] = useState({ done: 0, total: 0 });
@@ -532,7 +656,133 @@ export function QuizBuilderScreen({
     [questions]
   );
 
+  const missingAnswerCount = useMemo(
+    () =>
+      questions.filter(
+        q =>
+          q.content.trim() &&
+          (q.type || 'multiple_choice') === 'multiple_choice' &&
+          !q.correctOptionId
+      ).length,
+    [questions]
+  );
+
+  const missingTagCount = useMemo(
+    () => questions.filter(q => q.content.trim() && (!q.tags || q.tags.length === 0)).length,
+    [questions]
+  );
+
+  const handleOpenBatchAiModal = () => {
+    setBatchAiMode(missingAnswerCount > 0 ? 'solve' : 'explain');
+    setBatchExplainOnlyMissing(true);
+    setBatchExplainOpen(true);
+  };
+
   const handleRunBatchAutoExplain = async () => {
+    if (batchAiMode === 'solve') {
+      const targets = questions.filter(q => {
+        if (!q.content.trim() || (q.type || 'multiple_choice') !== 'multiple_choice') return false;
+        if (!q.options || q.options.length < 2) return false;
+        return batchExplainOnlyMissing ? !q.correctOptionId : true;
+      });
+      if (targets.length === 0) {
+        showToast('Tất cả câu trắc nghiệm đã có đáp án đúng!', 'success');
+        return;
+      }
+      batchAbortRef.current = false;
+      setBatchExplainRunning(true);
+      setBatchExplainProgress({ done: 0, total: targets.length });
+      try {
+        const solvedMap = await geminiAiService.batchSolveQuestions({
+          questions: targets,
+          subjectName: subject?.name || title,
+          onProgress: (done, total) => setBatchExplainProgress({ done, total }),
+          shouldAbort: () => batchAbortRef.current,
+        });
+        const solvedIds = Object.keys(solvedMap);
+        if (solvedIds.length > 0) {
+          let warnCount = 0;
+          setQuestions(prev =>
+            prev.map(q => {
+              const s = solvedMap[q.id];
+              if (!s) return q;
+              const needsReview = s.confidence !== 'high';
+              if (needsReview) warnCount++;
+              const mergedTags = s.topicTag
+                ? Array.from(new Set([...(q.tags || []), s.topicTag]))
+                : q.tags;
+              return {
+                ...q,
+                correctOptionId: s.correctOptionId,
+                explanation: s.explanation || q.explanation,
+                tags: mergedTags,
+                hasWarning: needsReview ? true : q.hasWarning,
+                warningMessage: needsReview
+                  ? `AI độ tin cậy ${s.confidence === 'low' ? 'thấp' : 'trung bình'} — nên kiểm tra lại`
+                  : undefined,
+              };
+            })
+          );
+          markDirty();
+          haptics.playCorrect();
+          showToast(
+            warnCount > 0
+              ? `AI đã giải ${solvedIds.length} câu (${warnCount} câu gắn cờ cần kiểm tra lại)!`
+              : `AI đã tự giải & gắn đáp án kèm lời giải cho ${solvedIds.length} câu!`
+          );
+          setBatchExplainOpen(false);
+        } else if (!batchAbortRef.current) {
+          showToast('AI không trả về đáp án nào. Hãy thử lại.', 'error');
+        }
+      } catch (err: unknown) {
+        showToast(err instanceof Error ? err.message : 'Lỗi khi AI tự giải đề', 'error');
+        haptics.playWrong();
+      } finally {
+        setBatchExplainRunning(false);
+      }
+      return;
+    }
+
+    if (batchAiMode === 'tag') {
+      const targets = questions.filter(q => {
+        if (!q.content.trim()) return false;
+        return batchExplainOnlyMissing ? !q.tags || q.tags.length === 0 : true;
+      });
+      if (targets.length === 0) {
+        showToast('Tất cả câu hỏi đều đã được gắn nhãn dạng bài!', 'success');
+        return;
+      }
+      batchAbortRef.current = false;
+      setBatchExplainRunning(true);
+      setBatchExplainProgress({ done: 0, total: targets.length });
+      try {
+        const tagMap = await geminiAiService.batchAutoTagQuestions({
+          questions: targets,
+          subjectName: subject?.name || title,
+          onProgress: (done, total) => setBatchExplainProgress({ done, total }),
+          shouldAbort: () => batchAbortRef.current,
+        });
+        const updatedCount = Object.keys(tagMap).length;
+        if (updatedCount > 0) {
+          setQuestions(prev =>
+            prev.map(q => (tagMap[q.id] ? { ...q, tags: tagMap[q.id] } : q))
+          );
+          markDirty();
+          haptics.playCorrect();
+          showToast(`Đã phân loại dạng bài (Tag) cho ${updatedCount} câu hỏi!`);
+          setBatchExplainOpen(false);
+        } else if (!batchAbortRef.current) {
+          showToast('AI chưa phân loại được tag nào. Hãy thử lại.', 'error');
+        }
+      } catch (err: unknown) {
+        showToast(err instanceof Error ? err.message : 'Lỗi khi phân loại tag bằng AI', 'error');
+        haptics.playWrong();
+      } finally {
+        setBatchExplainRunning(false);
+      }
+      return;
+    }
+
     const targets = questions.filter(q => {
       if (!q.content.trim()) return false;
       return batchExplainOnlyMissing ? !(q.explanation || '').trim() : true;
@@ -572,6 +822,120 @@ export function QuizBuilderScreen({
       haptics.playWrong();
     } finally {
       setBatchExplainRunning(false);
+    }
+  };
+
+  const handleCommitWorkbenchImport = async (payload: SmartImportCommitPayload) => {
+    const incoming = payload.questions.map(q => ({
+      ...q,
+      groupId: q.groupId || activeGroupId || groups[0]?.id,
+    }));
+    if (incoming.length === 0) return;
+
+    // 1. Auto-split by detected Chapters
+    if (
+      payload.splitMode === 'chapters' &&
+      payload.chapters &&
+      payload.chapters.length >= 2 &&
+      onSaveQuizzesBatch
+    ) {
+      const baseTitle = title.trim() || payload.suggestedTitle || subject?.name || 'Bộ đề ôn tập';
+      const now = Date.now();
+      const splitQuizzes: Quiz[] = [];
+      payload.chapters.forEach((ch, idx) => {
+        const slice = incoming.slice(ch.startIndex, ch.endIndex);
+        if (slice.length === 0) return;
+        splitQuizzes.push({
+          id: generateId(),
+          subjectId: quiz.subjectId,
+          title: ch.title,
+          description: description.trim() || `Tách tự động từ ${baseTitle}`,
+          timeLimitMinutes: Math.max(10, Math.ceil(slice.length * 0.85)),
+          defaultMode,
+          shuffleQuestions,
+          shuffleOptions,
+          passages,
+          groups,
+          vocabularies: idx === 0 ? vocabularies : [],
+          questions: slice,
+          createdAt: now + idx,
+          updatedAt: now + idx,
+        });
+      });
+      if (splitQuizzes.length > 0) {
+        await onSaveQuizzesBatch(splitQuizzes);
+        setImportModalOpen(false);
+        haptics.playCorrect();
+        showToast(`Đã tự động tách thành ${splitQuizzes.length} bộ đề theo Chương (${incoming.length} câu)!`);
+        onClose();
+        return;
+      }
+    }
+
+    // 2. Fixed chunk split (25 / 50 / 100)
+    if (
+      payload.splitMode === 'chunk' &&
+      payload.chunkSize &&
+      incoming.length > payload.chunkSize &&
+      onSaveQuizzesBatch
+    ) {
+      const baseTitle = title.trim() || payload.suggestedTitle || subject?.name || 'Bộ đề ôn tập';
+      const totalParts = Math.ceil(incoming.length / payload.chunkSize);
+      const now = Date.now();
+      const splitQuizzes: Quiz[] = [];
+      for (let i = 0; i < totalParts; i++) {
+        const start = i * payload.chunkSize;
+        const slice = incoming.slice(start, start + payload.chunkSize);
+        splitQuizzes.push({
+          id: generateId(),
+          subjectId: quiz.subjectId,
+          title: `${baseTitle} — Phần ${i + 1}/${totalParts} (Câu ${start + 1}–${start + slice.length})`,
+          description: description.trim(),
+          timeLimitMinutes: Math.max(10, Math.ceil(slice.length * 0.85)),
+          defaultMode,
+          shuffleQuestions,
+          shuffleOptions,
+          passages,
+          groups,
+          vocabularies: i === 0 ? vocabularies : [],
+          questions: slice,
+          createdAt: now + i,
+          updatedAt: now + i,
+        });
+      }
+      await onSaveQuizzesBatch(splitQuizzes);
+      setImportModalOpen(false);
+      haptics.playCorrect();
+      showToast(`Đã tự động tách thành ${totalParts} bộ đề (${incoming.length} câu)!`);
+      onClose();
+      return;
+    }
+
+    // 3. Merge into current quiz with Deduplication
+    const existingNonEmpty = questions.filter(q => q.content.trim().length > 0);
+    const { merged, addedCount, updatedCount, duplicateCount } = deduplicateQuestions(
+      existingNonEmpty,
+      incoming,
+      payload.dedupeMode
+    );
+
+    if (merged.length > 0) {
+      setQuestions(merged);
+      setActiveQuestionId(merged[Math.max(0, merged.length - addedCount)]?.id || merged[0].id);
+      if ((!title.trim() || title.startsWith('Bộ đề mới')) && payload.suggestedTitle) {
+        setTitle(payload.suggestedTitle);
+      }
+      markDirty();
+    }
+    setImportModalOpen(false);
+    haptics.playCorrect();
+
+    if (duplicateCount > 0 && payload.dedupeMode === 'skip') {
+      showToast(`Đã thêm ${addedCount} câu mới (bỏ qua ${duplicateCount} câu trùng lặp)!`);
+    } else if (updatedCount > 0) {
+      showToast(`Đã thêm ${addedCount} câu mới & cập nhật ${updatedCount} câu trùng!`);
+    } else {
+      showToast(`Đã nhập thành công ${addedCount} câu hỏi!`);
     }
   };
 
@@ -740,123 +1104,236 @@ export function QuizBuilderScreen({
   ];
 
   const renderTopTabs = () => (
-    <View style={[styles.topSegmentTrack, { backgroundColor: colors.card }]}>
-      {stepItems.map(tab => {
-        const active = step === tab.id;
-        return (
-          <HoverPillButton
-            key={tab.id}
-            colors={colors}
-            variant={active ? 'primary' : 'ghost'}
-            onPress={() => setStep(tab.id)}
-            style={!isTablet ? { flex: 1 } : undefined}
-            contentStyle={styles.topSegmentPill}
-          >
-            <Text
-              style={{
-                fontSize: 12.5,
-                fontWeight: '600',
-                color: active ? '#FFFFFF' : colors.textSecondary,
-              }}
-              numberOfLines={1}
-            >
-              {tab.label}
-              {tab.badge !== undefined ? ` · ${tab.badge}` : ''}
-            </Text>
-          </HoverPillButton>
-        );
-      })}
-    </View>
+    <SlidingSegmentedControl
+      options={stepItems.map(tab => ({
+        id: String(tab.id),
+        label: tab.badge !== undefined ? `${tab.label} · ${tab.badge}` : tab.label,
+      }))}
+      value={String(step)}
+      onChange={next => setStep(Number(next) as BuilderStep)}
+      trackBg={colors.cardAlt}
+      activeBg={colors.card}
+      activeTextColor={colors.text}
+      inactiveTextColor={colors.textSecondary}
+      height={32}
+      padding={3}
+      borderRadius={12}
+      intrinsic={isTablet}
+      style={!isTablet ? { width: '100%' } : undefined}
+    />
   );
 
-  // Keynote-style Visual Slide Deck Sidebar
-  const renderSlideDeckRail = () => (
-    <View
-      style={[
-        styles.deckRail,
-        {
-          backgroundColor: colors.sidebarBg,
-          width: isTablet ? 254 : '100%',
-        },
-      ]}
-    >
-      {/* Rail Header */}
-      <View style={styles.deckHeader}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
-          <Text style={{ fontSize: 13, fontWeight: '600', color: colors.text }}>
-            Câu hỏi
-          </Text>
-          <View style={[styles.tinyCount, { backgroundColor: colors.cardAlt }]}>
-            <Text style={{ fontSize: 11, fontWeight: '600', color: colors.textSecondary }}>
-              {readyCount}/{questions.length}
-            </Text>
+  // Keynote / Linear-Grade Visual Slide Deck Sidebar (Zero Clipping!)
+  const renderSlideDeckRail = () => {
+    const completionPct =
+      questions.length > 0 ? Math.round((readyCount / questions.length) * 100) : 0;
+    const deckAccent = subject?.color || colors.primary;
+
+    return (
+      <View
+        style={[
+          styles.deckRail,
+          {
+            backgroundColor: colors.sidebarBg,
+            width: isTablet ? 276 : '100%',
+          },
+        ]}
+      >
+        {/* Clean 2-Tier Rail Header (Zero Overflow!) */}
+        <View style={styles.deckHeaderStack}>
+          <View style={styles.spaceBetween}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <Text
+                style={{
+                  fontSize: 15,
+                  fontWeight: '700',
+                  color: colors.text,
+                  letterSpacing: -0.25,
+                }}
+              >
+                Câu hỏi
+              </Text>
+              <View style={[styles.tinyCount, { backgroundColor: colors.card }]}>
+                <Text
+                  style={{
+                    fontSize: 11.5,
+                    fontWeight: '700',
+                    color: readyCount === questions.length ? colors.success : colors.textSecondary,
+                    fontVariant: ['tabular-nums'],
+                  }}
+                >
+                  {readyCount}/{questions.length}
+                </Text>
+              </View>
+            </View>
+
+            {missingCount > 0 && (
+              <Pressable
+                onPress={() => {
+                  haptics.playSelect();
+                  setOnlyMissingKey(v => !v);
+                }}
+                style={[
+                  styles.filterMissingPill,
+                  {
+                    backgroundColor: onlyMissingKey ? colors.warning : colors.warningSoft,
+                  },
+                  Platform.OS === 'web'
+                    ? ({ cursor: 'pointer' } as unknown as ViewStyle)
+                    : undefined,
+                ]}
+              >
+                <Text
+                  style={{
+                    fontSize: 11.5,
+                    fontWeight: '700',
+                    color: onlyMissingKey ? '#FFFFFF' : colors.warning,
+                    fontVariant: ['tabular-nums'],
+                  }}
+                >
+                  Thiếu {missingCount}
+                </Text>
+              </Pressable>
+            )}
+          </View>
+
+          {/* Subtle Completion Bar */}
+          {isTablet && (
+            <View
+              style={{
+                height: 4,
+                borderRadius: 999,
+                backgroundColor: colors.isDark ? 'rgba(255,255,255,0.08)' : 'rgba(15,23,42,0.07)',
+                overflow: 'hidden',
+              }}
+            >
+              <View
+                style={{
+                  width: `${completionPct}%`,
+                  height: '100%',
+                  borderRadius: 999,
+                  backgroundColor: completionPct === 100 ? colors.success : deckAccent,
+                }}
+              />
+            </View>
+          )}
+
+          {/* Crisp 3-Action Micro Toolbar (AI Solve · Answer Key · Groups) */}
+          <View style={styles.deckToolStrip}>
+            <Pressable
+              onPress={() => {
+                haptics.playSelect();
+                handleOpenBatchAiModal();
+              }}
+              style={({ pressed }) => [
+                styles.deckToolChip,
+                {
+                  backgroundColor: colors.primarySoft,
+                  opacity: pressed ? 0.72 : 1,
+                },
+                Platform.OS === 'web' ? ({ cursor: 'pointer' } as unknown as ViewStyle) : undefined,
+              ]}
+            >
+              <Ionicons name="sparkles-outline" size={13.5} color={colors.primary} />
+              <Text style={{ fontSize: 12, fontWeight: '700', color: colors.primary }}>AI giải</Text>
+            </Pressable>
+
+            <Pressable
+              onPress={() => {
+                haptics.playSelect();
+                setKeyModalOpen(true);
+              }}
+              style={({ pressed }) => [
+                styles.deckToolChip,
+                {
+                  backgroundColor: colors.card,
+                  opacity: pressed ? 0.72 : 1,
+                },
+                Platform.OS === 'web' ? ({ cursor: 'pointer' } as unknown as ViewStyle) : undefined,
+              ]}
+            >
+              <Ionicons name="key-outline" size={13.5} color={colors.success} />
+              <Text style={{ fontSize: 12, fontWeight: '600', color: colors.textSecondary }}>
+                Đáp án
+              </Text>
+            </Pressable>
+
+            <Pressable
+              onPress={() => {
+                haptics.playSelect();
+                setGroupModalOpen(true);
+              }}
+              style={({ pressed }) => [
+                styles.deckToolChip,
+                {
+                  backgroundColor: colors.card,
+                  opacity: pressed ? 0.72 : 1,
+                },
+                Platform.OS === 'web' ? ({ cursor: 'pointer' } as unknown as ViewStyle) : undefined,
+              ]}
+            >
+              <Ionicons name="folder-outline" size={13.5} color={colors.textSecondary} />
+              <Text style={{ fontSize: 12, fontWeight: '600', color: colors.textSecondary }}>
+                Nhóm
+              </Text>
+            </Pressable>
           </View>
         </View>
 
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
-          {missingCount > 0 && (
-            <HoverPillButton
-              colors={colors}
-              variant="subtle"
-              onPress={() => setOnlyMissingKey(v => !v)}
-              contentStyle={[
-                styles.deckMiniPill,
-                onlyMissingKey && { backgroundColor: colors.warningSoft },
-              ]}
-            >
-              <Text
-                style={{
-                  fontSize: 11,
-                  fontWeight: '600',
-                  color: onlyMissingKey ? colors.warning : colors.textMuted,
-                }}
-              >
-                Thiếu {missingCount}
-              </Text>
-            </HoverPillButton>
-          )}
-          <HoverPillButton
-            colors={colors}
-            variant="subtle"
-            onPress={() => setBatchExplainOpen(true)}
-            contentStyle={[styles.deckIconBtn, { backgroundColor: colors.primarySoft }]}
-          >
-            <Ionicons name="sparkles-outline" size={14} color={colors.primary} />
-          </HoverPillButton>
-          <HoverPillButton
-            colors={colors}
-            variant="subtle"
-            onPress={() => setKeyModalOpen(true)}
-            contentStyle={styles.deckIconBtn}
-          >
-            <Ionicons name="key-outline" size={14} color={colors.success} />
-          </HoverPillButton>
-          <HoverPillButton
-            colors={colors}
-            variant="subtle"
-            onPress={() => setGroupModalOpen(true)}
-            contentStyle={styles.deckIconBtn}
-          >
-            <Ionicons name="folder-outline" size={14} color={colors.textSecondary} />
-          </HoverPillButton>
-        </View>
-      </View>
+        {/* Slide Cards */}
+        <ScrollView
+          horizontal={!isTablet}
+          showsHorizontalScrollIndicator={false}
+          showsVerticalScrollIndicator={false}
+          contentContainerStyle={{ gap: 7, padding: 12, paddingTop: 4 }}
+          style={isTablet ? { flex: 1 } : undefined}
+        >
+          {filteredQuestions.map(q => {
+            const globalIdx = questions.findIndex(x => x.id === q.id);
+            const ready = isQuestionReady(q);
+            const active = currentQuestion?.id === q.id;
+            const numStr = String(globalIdx + 1).padStart(2, '0');
 
-      {/* Slide Cards */}
-      <ScrollView
-        horizontal={!isTablet}
-        showsHorizontalScrollIndicator={false}
-        showsVerticalScrollIndicator={false}
-        contentContainerStyle={{ gap: 8, padding: 12, paddingTop: 6 }}
-        style={isTablet ? { flex: 1 } : undefined}
-      >
-        {filteredQuestions.map(q => {
-          const globalIdx = questions.findIndex(x => x.id === q.id);
-          const ready = isQuestionReady(q);
-          const active = currentQuestion?.id === q.id;
-          const numStr = String(globalIdx + 1).padStart(2, '0');
+            if (!isTablet) {
+              return (
+                <Pressable
+                  key={q.id}
+                  onPress={() => {
+                    haptics.playSelect();
+                    setActiveQuestionId(q.id);
+                  }}
+                  style={[
+                    styles.mobileSlidePill,
+                    {
+                      backgroundColor: active ? colors.primary : colors.card,
+                    },
+                  ]}
+                >
+                  <View
+                    style={[
+                      styles.miniStatusDot,
+                      {
+                        backgroundColor: active
+                          ? '#FFFFFF'
+                          : ready
+                          ? colors.success
+                          : colors.warning,
+                      },
+                    ]}
+                  />
+                  <Text
+                    style={{
+                      fontSize: 12.5,
+                      fontWeight: '600',
+                      color: active ? '#FFFFFF' : colors.text,
+                    }}
+                  >
+                    {globalIdx + 1}
+                  </Text>
+                </Pressable>
+              );
+            }
 
-          if (!isTablet) {
             return (
               <Pressable
                 key={q.id}
@@ -864,161 +1341,185 @@ export function QuizBuilderScreen({
                   haptics.playSelect();
                   setActiveQuestionId(q.id);
                 }}
-                style={[
-                  styles.mobileSlidePill,
-                  {
-                    backgroundColor: active ? colors.primary : colors.card,
-                  },
-                ]}
-              >
-                <View
-                  style={[
-                    styles.miniStatusDot,
+                style={state => {
+                  const hovered = Boolean((state as { hovered?: boolean }).hovered);
+                  return [
+                    styles.slideThumbCard,
                     {
                       backgroundColor: active
-                        ? '#FFFFFF'
-                        : ready
-                        ? colors.success
-                        : colors.warning,
+                        ? colors.card
+                        : hovered
+                        ? colors.isDark
+                          ? 'rgba(255,255,255,0.06)'
+                          : 'rgba(255,255,255,0.72)'
+                        : colors.isDark
+                        ? 'rgba(255,255,255,0.03)'
+                        : 'rgba(255,255,255,0.52)',
                     },
-                  ]}
-                />
+                    active &&
+                      (Platform.OS === 'web'
+                        ? ({
+                            boxShadow: colors.isDark
+                              ? '0 6px 18px -4px rgba(0,0,0,0.6)'
+                              : '0 6px 18px -6px rgba(15,23,42,0.10)',
+                          } as unknown as ViewStyle)
+                        : softShadow(colors.isDark, 'sm')),
+                    Platform.OS === 'web'
+                      ? ({
+                          cursor: 'pointer',
+                          transition: 'all 140ms ease',
+                        } as unknown as ViewStyle)
+                      : undefined,
+                  ];
+                }}
+              >
+                {/* Left Vertical Active Accent Indicator */}
+                {active && (
+                  <View
+                    style={[
+                      styles.slideActiveRail,
+                      { backgroundColor: deckAccent },
+                    ]}
+                  />
+                )}
+
+                <View style={styles.spaceBetween}>
+                  <Text
+                    style={{
+                      fontSize: 11.5,
+                      fontWeight: '700',
+                      color: active ? deckAccent : colors.textMuted,
+                      fontVariant: ['tabular-nums'],
+                    }}
+                  >
+                    Câu {numStr}
+                  </Text>
+
+                  {ready ? (
+                    <View style={[styles.slideReadyChip, { backgroundColor: colors.successSoft }]}>
+                      <Text
+                        style={{
+                          fontSize: 10.5,
+                          fontWeight: '800',
+                          color: colors.success,
+                        }}
+                      >
+                        {q.correctOptionId || '✓'}
+                      </Text>
+                    </View>
+                  ) : (
+                    <View
+                      style={{
+                        width: 7,
+                        height: 7,
+                        borderRadius: 3.5,
+                        backgroundColor: colors.warning,
+                        opacity: 0.85,
+                      }}
+                    />
+                  )}
+                </View>
+
                 <Text
+                  numberOfLines={2}
                   style={{
-                    fontSize: 12.5,
-                    fontWeight: '600',
-                    color: active ? '#FFFFFF' : colors.text,
+                    fontSize: 13,
+                    fontWeight: active ? '600' : '400',
+                    color: q.content.trim() ? colors.text : colors.textMuted,
+                    lineHeight: 18.5,
                   }}
                 >
-                  {globalIdx + 1}
+                  {q.content.trim() || 'Chạm để nhập câu hỏi...'}
                 </Text>
               </Pressable>
             );
-          }
+          })}
 
-          return (
+          {!isTablet && (
+            <HoverPillButton
+              colors={colors}
+              variant="subtle"
+              onPress={() => handleAddQuestion('multiple_choice')}
+              contentStyle={[styles.mobileSlidePill, { backgroundColor: colors.primarySoft }]}
+            >
+              <Ionicons name="add" size={16} color={colors.primary} />
+            </HoverPillButton>
+          )}
+        </ScrollView>
+
+        {/* Sleek Gradient Add Question CTA */}
+        {isTablet && (
+          <View style={styles.deckFooter}>
             <Pressable
-              key={q.id}
               onPress={() => {
                 haptics.playSelect();
-                setActiveQuestionId(q.id);
+                handleAddQuestion('multiple_choice');
               }}
-              style={state => {
-                const hovered = Boolean((state as { hovered?: boolean }).hovered);
-                return [
-                  styles.slideThumbCard,
-                  {
-                    backgroundColor: active
-                      ? hexToRgba(colors.primary, colors.isDark ? 0.18 : 0.12)
-                      : hovered
-                      ? colors.cardAlt
-                      : colors.card,
-                    borderWidth: active ? 1.5 : 0,
-                    borderColor: active ? colors.primary : 'transparent',
-                  },
-                  Platform.OS === 'web'
-                    ? ({
-                        cursor: 'pointer',
-                        transition: 'all 150ms ease',
-                      } as unknown as ViewStyle)
-                    : undefined,
-                ];
-              }}
+              style={({ pressed }) => [
+                {
+                  borderRadius: 14,
+                  overflow: 'hidden',
+                  opacity: pressed ? 0.85 : 1,
+                },
+                Platform.OS === 'web'
+                  ? ({
+                      cursor: 'pointer',
+                      boxShadow: `0 8px 18px -6px ${hexToRgba(colors.primary, 0.48)}`,
+                    } as unknown as ViewStyle)
+                  : undefined,
+              ]}
             >
-              <View style={styles.spaceBetween}>
-                <Text
-                  style={{
-                    fontSize: 11,
-                    fontWeight: '700',
-                    color: active ? colors.primary : colors.textMuted,
-                    fontVariant: ['tabular-nums'],
-                  }}
-                >
-                  CÂU {numStr}
-                </Text>
-                <View
-                  style={[
-                    styles.slideAnswerTag,
-                    {
-                      backgroundColor: ready ? colors.successSoft : colors.warningSoft,
-                    },
-                  ]}
-                >
-                  <Text
-                    style={{
-                      fontSize: 10,
-                      fontWeight: '700',
-                      color: ready ? colors.success : colors.warning,
-                    }}
-                  >
-                    {ready
-                      ? q.correctOptionId || '✓'
-                      : 'Thiếu Đ/A'}
-                  </Text>
-                </View>
-              </View>
-
-              <Text
-                numberOfLines={2}
+              <LinearGradient
+                colors={[hexToRgba(colors.primary, 0.88), colors.primary]}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 1 }}
                 style={{
-                  fontSize: 12.5,
-                  fontWeight: active ? '600' : '400',
-                  color: q.content.trim() ? colors.text : colors.textMuted,
-                  lineHeight: 17,
+                  height: 44,
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 6,
                 }}
               >
-                {q.content.trim() || 'Chạm để nhập nội dung câu hỏi...'}
-              </Text>
+                <Ionicons name="add" size={18} color="#FFFFFF" />
+                <Text style={{ fontSize: 14, fontWeight: '700', color: '#FFFFFF' }}>
+                  Thêm câu hỏi
+                </Text>
+              </LinearGradient>
             </Pressable>
-          );
-        })}
-
-        {!isTablet && (
-          <HoverPillButton
-            colors={colors}
-            variant="subtle"
-            onPress={() => handleAddQuestion('multiple_choice')}
-            contentStyle={[styles.mobileSlidePill, { backgroundColor: colors.primarySoft }]}
-          >
-            <Ionicons name="add" size={16} color={colors.primary} />
-          </HoverPillButton>
+          </View>
         )}
-      </ScrollView>
-
-      {/* Bottom Sticky Add Question Button */}
-      {isTablet && (
-        <View style={styles.deckFooter}>
-          <HoverPillButton
-            colors={colors}
-            variant="primary"
-            onPress={() => handleAddQuestion('multiple_choice')}
-            contentStyle={{ gap: 6, height: 40 }}
-          >
-            <Ionicons name="add" size={17} color="#FFFFFF" />
-            <Text style={{ fontSize: 13, fontWeight: '600', color: '#FFFFFF' }}>
-              Thêm câu hỏi
-            </Text>
-          </HoverPillButton>
-        </View>
-      )}
-    </View>
-  );
+      </View>
+    );
+  };
 
   return (
     <View style={[styles.root, { backgroundColor: colors.bg, paddingTop: insets.top }]}>
       {/* Clean 3-Zone Floating Studio Header */}
       <View style={styles.topBarWrap}>
         <View style={styles.topBarInner}>
-          {/* Left: Working Rounded Close + Inline Editable Quiz Title */}
+          {/* Left: Crisp Close + Inline Editable Quiz Title */}
           <View style={styles.topLeft}>
-            <HoverPillButton
-              colors={colors}
-              variant="glass"
-              onPress={handlePressExit}
-              contentStyle={styles.closeBtnCircle}
+            <Pressable
+              onPress={() => {
+                haptics.playSelect();
+                handlePressExit();
+              }}
+              style={({ pressed }) => [
+                styles.headerIconBox,
+                { backgroundColor: colors.card, opacity: pressed ? 0.7 : 1 },
+                Platform.OS === 'web'
+                  ? ({
+                      cursor: 'pointer',
+                      boxShadow: colors.isDark
+                        ? '0 2px 8px rgba(0,0,0,0.4)'
+                        : '0 2px 8px rgba(15,23,42,0.06)',
+                    } as unknown as ViewStyle)
+                  : softShadow(colors.isDark, 'sm'),
+              ]}
             >
               <Ionicons name="close" size={18} color={colors.text} />
-            </HoverPillButton>
+            </Pressable>
 
             <View style={{ flex: 1, minWidth: 0 }}>
               <TextInput
@@ -1027,6 +1528,8 @@ export function QuizBuilderScreen({
                   markDirty();
                   setTitle(t);
                 }}
+                spellCheck={false}
+                autoCorrect={false}
                 placeholder="Tên bộ đề..."
                 placeholderTextColor={colors.textMuted}
                 style={[
@@ -1044,7 +1547,7 @@ export function QuizBuilderScreen({
                     ]}
                   />
                 )}
-                <Text style={{ fontSize: 11.5, color: colors.textMuted }} numberOfLines={1}>
+                <Text style={{ fontSize: 12, color: colors.textMuted }} numberOfLines={1}>
                   {subject?.name || 'Trình soạn đề'}
                   {isDirty ? ' · Chưa lưu' : ' · Đã đồng bộ'}
                 </Text>
@@ -1052,32 +1555,55 @@ export function QuizBuilderScreen({
             </View>
           </View>
 
-          {/* Center: Clean Pill Tabs (iPad / Web) */}
+          {/* Center: Floating Segmented Tabs (iPad / Web) */}
           {isTablet && <View style={styles.topCenter}>{renderTopTabs()}</View>}
 
-          {/* Right: Import/OCR + Primary Save */}
+          {/* Right: Tactile Import + Primary Save */}
           <View style={styles.topRight}>
-            <HoverPillButton
-              colors={colors}
-              variant="glass"
-              onPress={() => setImportModalOpen(true)}
-              contentStyle={styles.importPillBtn}
+            <Pressable
+              onPress={() => {
+                haptics.playSelect();
+                setImportModalOpen(true);
+              }}
+              style={({ pressed }) => [
+                styles.headerActionBtn,
+                { backgroundColor: colors.card, opacity: pressed ? 0.72 : 1 },
+                Platform.OS === 'web'
+                  ? ({
+                      cursor: 'pointer',
+                      boxShadow: colors.isDark
+                        ? '0 2px 8px rgba(0,0,0,0.4)'
+                        : '0 2px 8px rgba(15,23,42,0.06)',
+                    } as unknown as ViewStyle)
+                  : softShadow(colors.isDark, 'sm'),
+              ]}
             >
-              <Ionicons name="sparkles-outline" size={15} color={colors.primary} />
-              <Text style={{ fontSize: 13, fontWeight: '600', color: colors.text }}>
-                Import / OCR
+              <Ionicons name="cloud-upload-outline" size={16} color={colors.primary} />
+              <Text style={{ fontSize: 13.5, fontWeight: '600', color: colors.text }}>
+                Import
               </Text>
-            </HoverPillButton>
+            </Pressable>
 
-            <HoverPillButton
-              colors={colors}
-              variant="primary"
+            <Pressable
               onPress={handleSaveAll}
-              contentStyle={styles.savePillBtn}
+              style={({ pressed }) => [
+                styles.headerActionBtn,
+                {
+                  backgroundColor: colors.primary,
+                  paddingHorizontal: 18,
+                  opacity: pressed ? 0.85 : 1,
+                },
+                Platform.OS === 'web'
+                  ? ({
+                      cursor: 'pointer',
+                      boxShadow: `0 6px 16px -4px ${hexToRgba(colors.primary, 0.5)}`,
+                    } as unknown as ViewStyle)
+                  : undefined,
+              ]}
             >
               <Ionicons name="checkmark" size={16} color="#FFFFFF" />
-              <Text style={{ color: '#FFFFFF', fontSize: 13, fontWeight: '600' }}>Lưu đề</Text>
-            </HoverPillButton>
+              <Text style={{ color: '#FFFFFF', fontSize: 13.5, fontWeight: '700' }}>Lưu đề</Text>
+            </Pressable>
           </View>
         </View>
 
@@ -1114,19 +1640,47 @@ export function QuizBuilderScreen({
                 <SpotlightCard
                   colors={colors}
                   accentColor={subject?.color || colors.primary}
-                  ambientCorner
                   hoverLift={false}
+                  borderRadius={24}
                   contentStyle={styles.promptStageCard}
                 >
-                  {/* Clean Micro-Header inside the Prompt Stage */}
+                  {/* Subtle Ambient Top Wash matching Subject Accent */}
+                  <LinearGradient
+                    pointerEvents="none"
+                    colors={[
+                      hexToRgba(subject?.color || colors.primary, colors.isDark ? 0.12 : 0.065),
+                      hexToRgba(subject?.color || colors.primary, 0),
+                    ]}
+                    start={{ x: 0, y: 0 }}
+                    end={{ x: 0.7, y: 0.9 }}
+                    style={{
+                      position: 'absolute',
+                      top: 0,
+                      left: 0,
+                      right: 0,
+                      height: 92,
+                    }}
+                  />
+
+                  {/* Clean Studio Header inside the Prompt Stage */}
                   <View style={styles.promptTopBar}>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                      <View style={[styles.slideNumBadge, { backgroundColor: colors.primarySoft }]}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                      <View
+                        style={[
+                          styles.slideNumBadge,
+                          {
+                            backgroundColor: hexToRgba(
+                              subject?.color || colors.primary,
+                              colors.isDark ? 0.2 : 0.12
+                            ),
+                          },
+                        ]}
+                      >
                         <Text
                           style={{
-                            fontSize: 12,
+                            fontSize: 12.5,
                             fontWeight: '700',
-                            color: colors.primary,
+                            color: subject?.color || colors.primary,
                             fontVariant: ['tabular-nums'],
                           }}
                         >
@@ -1134,100 +1688,102 @@ export function QuizBuilderScreen({
                         </Text>
                       </View>
 
-                      {/* Clean Inline Type Selector */}
-                      <View style={[styles.typeSegment, { backgroundColor: colors.cardAlt }]}>
-                        {[
+                      {/* Floating macOS Sliding Type Selector */}
+                      <SlidingSegmentedControl
+                        options={[
                           { id: 'multiple_choice' as QuestionType, label: 'Trắc nghiệm' },
                           { id: 'true_false' as QuestionType, label: 'Đúng/Sai' },
                           { id: 'fill_blank' as QuestionType, label: 'Điền khuyết' },
                           { id: 'matching' as QuestionType, label: 'Nối cặp' },
-                        ].map(t => {
-                          const active = (currentQuestion.type || 'multiple_choice') === t.id;
-                          return (
-                            <Pressable
-                              key={t.id}
-                              onPress={() => handleChangeQuestionType(t.id)}
-                              style={[
-                                styles.typeTabBtn,
-                                active && { backgroundColor: colors.card },
-                                Platform.OS === 'web'
-                                  ? ({ cursor: 'pointer' } as unknown as ViewStyle)
-                                  : undefined,
-                              ]}
-                            >
-                              <Text
-                                style={{
-                                  fontSize: 12,
-                                  fontWeight: active ? '600' : '500',
-                                  color: active ? colors.text : colors.textMuted,
-                                }}
-                              >
-                                {t.label}
-                              </Text>
-                            </Pressable>
-                          );
-                        })}
-                      </View>
+                        ]}
+                        value={(currentQuestion.type || 'multiple_choice') as QuestionType}
+                        onChange={handleChangeQuestionType}
+                        trackBg={colors.cardAlt}
+                        activeBg={colors.card}
+                        activeTextColor={colors.text}
+                        inactiveTextColor={colors.textSecondary}
+                        height={30}
+                        padding={3}
+                        borderRadius={11}
+                        intrinsic
+                      />
                     </View>
 
-                    {/* Minimal Utility Icons (Image, Prev/Next, Delete) */}
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                      <HoverPillButton
-                        colors={colors}
-                        variant="subtle"
+                    {/* Clean Minimal Utility Capsule */}
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+                      <Pressable
                         onPress={handlePickQuestionImage}
-                        contentStyle={styles.stageIconBtn}
+                        style={({ pressed }) => [
+                          styles.stageIconSquare,
+                          {
+                            backgroundColor: currentQuestion.imageUrl
+                              ? colors.primarySoft
+                              : colors.cardAlt,
+                            opacity: pressed ? 0.65 : 1,
+                          },
+                          Platform.OS === 'web' ? ({ cursor: 'pointer' } as unknown as ViewStyle) : undefined,
+                        ]}
                       >
                         <Ionicons
                           name="image-outline"
                           size={16}
                           color={currentQuestion.imageUrl ? colors.primary : colors.textSecondary}
                         />
-                      </HoverPillButton>
+                      </Pressable>
 
                       {questions.length > 1 && (
                         <>
-                          <HoverPillButton
-                            colors={colors}
-                            variant="subtle"
+                          <Pressable
                             onPress={() => {
+                              haptics.playSelect();
                               const prevIdx = (currentIndex - 1 + questions.length) % questions.length;
                               setActiveQuestionId(questions[prevIdx].id);
                             }}
-                            contentStyle={styles.stageIconBtn}
+                            style={({ pressed }) => [
+                              styles.stageIconSquare,
+                              { backgroundColor: colors.cardAlt, opacity: pressed ? 0.65 : 1 },
+                              Platform.OS === 'web' ? ({ cursor: 'pointer' } as unknown as ViewStyle) : undefined,
+                            ]}
                           >
                             <Ionicons name="chevron-back" size={16} color={colors.textSecondary} />
-                          </HoverPillButton>
-                          <HoverPillButton
-                            colors={colors}
-                            variant="subtle"
+                          </Pressable>
+                          <Pressable
                             onPress={() => {
+                              haptics.playSelect();
                               const nextIdx = (currentIndex + 1) % questions.length;
                               setActiveQuestionId(questions[nextIdx].id);
                             }}
-                            contentStyle={styles.stageIconBtn}
+                            style={({ pressed }) => [
+                              styles.stageIconSquare,
+                              { backgroundColor: colors.cardAlt, opacity: pressed ? 0.65 : 1 },
+                              Platform.OS === 'web' ? ({ cursor: 'pointer' } as unknown as ViewStyle) : undefined,
+                            ]}
                           >
                             <Ionicons name="chevron-forward" size={16} color={colors.textSecondary} />
-                          </HoverPillButton>
+                          </Pressable>
                         </>
                       )}
 
-                      <HoverPillButton
-                        colors={colors}
-                        variant="subtle"
+                      <Pressable
                         onPress={handleDeleteCurrentQuestion}
-                        contentStyle={[styles.stageIconBtn, { backgroundColor: colors.dangerSoft }]}
+                        style={({ pressed }) => [
+                          styles.stageIconSquare,
+                          { backgroundColor: colors.dangerSoft, opacity: pressed ? 0.65 : 1 },
+                          Platform.OS === 'web' ? ({ cursor: 'pointer' } as unknown as ViewStyle) : undefined,
+                        ]}
                       >
                         <Ionicons name="trash-outline" size={15} color={colors.danger} />
-                      </HoverPillButton>
+                      </Pressable>
                     </View>
                   </View>
 
-                  {/* Editorial Large Question Prompt Input */}
+                  {/* Editorial Large Question Prompt Input (Zero red spellcheck!) */}
                   <TextInput
                     value={currentQuestion.content}
                     onChangeText={content => updateCurrentQuestion({ content })}
                     multiline
+                    spellCheck={false}
+                    autoCorrect={false}
                     placeholder="Nhập nội dung câu hỏi tại đây..."
                     placeholderTextColor={colors.textMuted}
                     style={[
@@ -1237,17 +1793,30 @@ export function QuizBuilderScreen({
                     ]}
                   />
 
-                  {/* Live Math Preview if LaTeX detected */}
-                  {currentQuestion.content.includes('$') && (
+                  {/* Live Math or Balance Sheet Table Preview */}
+                  {(currentQuestion.content.includes('$') ||
+                    hasStructuredTable(currentQuestion.content)) && (
                     <View style={[styles.mathPreviewBar, { backgroundColor: colors.cardAlt }]}>
                       <Text style={{ fontSize: 11, fontWeight: '600', color: colors.textMuted }}>
-                        Xem trước công thức
+                        {hasStructuredTable(currentQuestion.content)
+                          ? 'Xem trước bảng biểu & nội dung'
+                          : 'Xem trước công thức'}
                       </Text>
-                      <MathText
-                        text={currentQuestion.content}
-                        colors={colors}
-                        style={{ fontSize: 15, color: colors.text }}
-                      />
+                      {hasStructuredTable(currentQuestion.content) ? (
+                        <RichQuestionContent
+                          text={currentQuestion.content}
+                          colors={colors}
+                          accentColor={subject?.color || colors.primary}
+                          fontSize={14}
+                          compact
+                        />
+                      ) : (
+                        <MathText
+                          text={currentQuestion.content}
+                          colors={colors}
+                          style={{ fontSize: 15, color: colors.text }}
+                        />
+                      )}
                     </View>
                   )}
 
@@ -1322,16 +1891,47 @@ export function QuizBuilderScreen({
                   )}
                 </SpotlightCard>
 
-                {/* 2x2 BENTO ANSWER OPTION CARDS (Multiple Choice) */}
+                {/* 2x2 TACTILE STUDIO OPTION CARDS (Multiple Choice) */}
                 {(currentQuestion.type || 'multiple_choice') === 'multiple_choice' && (
-                  <View style={{ gap: 10 }}>
+                  <View style={{ gap: 12 }}>
                     <View style={styles.spaceBetween}>
-                      <Text style={{ fontSize: 12.5, fontWeight: '600', color: colors.textSecondary }}>
-                        Các phương án trả lời
+                      <Text
+                        style={{
+                          fontSize: 13.5,
+                          fontWeight: '700',
+                          color: colors.textSecondary,
+                          letterSpacing: -0.1,
+                        }}
+                      >
+                        Phương án trả lời
                       </Text>
-                      <Text style={{ fontSize: 12, color: colors.textMuted }}>
-                        Chạm nút tròn góc thẻ để chọn đáp án đúng
-                      </Text>
+
+                      <Pressable
+                        onPress={() => {
+                          haptics.playSelect();
+                          handleOpenBatchAiModal();
+                        }}
+                        style={({ pressed }) => [
+                          {
+                            flexDirection: 'row',
+                            alignItems: 'center',
+                            gap: 5,
+                            paddingHorizontal: 11,
+                            height: 28,
+                            borderRadius: 9,
+                            backgroundColor: colors.primarySoft,
+                            opacity: pressed ? 0.72 : 1,
+                          },
+                          Platform.OS === 'web'
+                            ? ({ cursor: 'pointer' } as unknown as ViewStyle)
+                            : undefined,
+                        ]}
+                      >
+                        <Ionicons name="sparkles-outline" size={13} color={colors.primary} />
+                        <Text style={{ fontSize: 12, fontWeight: '700', color: colors.primary }}>
+                          AI tự giải đáp án
+                        </Text>
+                      </Pressable>
                     </View>
 
                     <View
@@ -1347,75 +1947,115 @@ export function QuizBuilderScreen({
                           : OPTION_ACCENTS[idx % OPTION_ACCENTS.length];
 
                         return (
-                          <SpotlightCard
+                          <BuilderOptionPopWrapper
                             key={opt.id}
+                            isCorrect={isCorrect}
+                            width={isTablet ? '48.8%' : '100%'}
+                          >
+                          <SpotlightCard
                             colors={colors}
                             accentColor={optAccent}
-                            ambientCorner
                             hoverLift={false}
-                            borderRadius={20}
-                            style={{ width: isTablet ? '48.9%' : '100%' }}
-                            contentStyle={[
-                              styles.optionBentoCard,
-                              isCorrect && {
-                                backgroundColor: hexToRgba(
-                                  colors.success,
-                                  colors.isDark ? 0.14 : 0.10
-                                ),
-                                borderWidth: 1.5,
-                                borderColor: colors.success,
-                              },
-                            ]}
+                            borderRadius={22}
+                            style={{ width: '100%' }}
+                            contentStyle={styles.optionBentoCard}
                           >
+                            {/* Rich Subtle Emerald Wash when Selected as Correct */}
+                            {isCorrect && (
+                              <LinearGradient
+                                pointerEvents="none"
+                                colors={[
+                                  hexToRgba(colors.success, colors.isDark ? 0.22 : 0.13),
+                                  hexToRgba(colors.success, colors.isDark ? 0.08 : 0.04),
+                                ]}
+                                start={{ x: 0, y: 0 }}
+                                end={{ x: 1, y: 1 }}
+                                style={StyleSheet.absoluteFill}
+                              />
+                            )}
+
                             <View style={styles.spaceBetween}>
-                              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                              <Pressable
+                                onPress={() => {
+                                  haptics.playSelect();
+                                  updateCurrentQuestion({ correctOptionId: opt.id });
+                                }}
+                                hitSlop={8}
+                                style={[
+                                  { flexDirection: 'row', alignItems: 'center', gap: 9 },
+                                  Platform.OS === 'web'
+                                    ? ({ cursor: 'pointer' } as unknown as ViewStyle)
+                                    : undefined,
+                                ]}
+                              >
                                 <View
                                   style={[
                                     styles.optionLetterBadge,
                                     {
                                       backgroundColor: isCorrect
                                         ? colors.success
-                                        : hexToRgba(optAccent, colors.isDark ? 0.2 : 0.14),
+                                        : hexToRgba(optAccent, colors.isDark ? 0.22 : 0.14),
                                     },
                                   ]}
                                 >
                                   <Text
                                     style={{
-                                      fontSize: 13,
-                                      fontWeight: '700',
+                                      fontSize: 14,
+                                      fontWeight: '800',
                                       color: isCorrect ? '#FFFFFF' : optAccent,
                                     }}
                                   >
                                     {opt.id}
                                   </Text>
                                 </View>
-                                {isCorrect && (
-                                  <Text style={{ fontSize: 12, fontWeight: '600', color: colors.success }}>
-                                    Đáp án đúng
-                                  </Text>
-                                )}
-                              </View>
 
-                              <HoverPillButton
-                                colors={colors}
-                                variant={isCorrect ? 'primary' : 'subtle'}
-                                onPress={() => updateCurrentQuestion({ correctOptionId: opt.id })}
-                                contentStyle={[
-                                  styles.correctToggleBtn,
-                                  isCorrect && { backgroundColor: colors.success },
+                                {isCorrect && (
+                                  <View
+                                    style={{
+                                      paddingHorizontal: 9,
+                                      paddingVertical: 3,
+                                      borderRadius: 8,
+                                      backgroundColor: colors.successSoft,
+                                    }}
+                                  >
+                                    <Text
+                                      style={{
+                                        fontSize: 11.5,
+                                        fontWeight: '700',
+                                        color: colors.success,
+                                      }}
+                                    >
+                                      Đáp án đúng
+                                    </Text>
+                                  </View>
+                                )}
+                              </Pressable>
+
+                              <Pressable
+                                onPress={() => {
+                                  haptics.playSelect();
+                                  updateCurrentQuestion({ correctOptionId: opt.id });
+                                }}
+                                hitSlop={10}
+                                style={({ pressed }) => [
+                                  styles.correctCircleCheck,
+                                  {
+                                    backgroundColor: isCorrect
+                                      ? colors.success
+                                      : colors.cardAlt,
+                                    opacity: pressed ? 0.7 : 1,
+                                  },
+                                  Platform.OS === 'web'
+                                    ? ({ cursor: 'pointer' } as unknown as ViewStyle)
+                                    : undefined,
                                 ]}
                               >
                                 <Ionicons
-                                  name={isCorrect ? 'checkmark' : 'ellipse-outline'}
+                                  name="checkmark"
                                   size={14}
                                   color={isCorrect ? '#FFFFFF' : colors.textMuted}
                                 />
-                                {!isCorrect && (
-                                  <Text style={{ fontSize: 11, fontWeight: '600', color: colors.textMuted }}>
-                                    Chọn đúng
-                                  </Text>
-                                )}
-                              </HoverPillButton>
+                              </Pressable>
                             </View>
 
                             <TextInput
@@ -1427,6 +2067,8 @@ export function QuizBuilderScreen({
                                 updateCurrentQuestion({ options: nextOpts });
                               }}
                               multiline
+                              spellCheck={false}
+                              autoCorrect={false}
                               placeholder={`Nhập phương án ${opt.id}...`}
                               placeholderTextColor={colors.textMuted}
                               style={[
@@ -1436,6 +2078,7 @@ export function QuizBuilderScreen({
                               ]}
                             />
                           </SpotlightCard>
+                          </BuilderOptionPopWrapper>
                         );
                       })}
                     </View>
@@ -1463,8 +2106,6 @@ export function QuizBuilderScreen({
                               styles.tfCard,
                               isCorrect && {
                                 backgroundColor: colors.successSoft,
-                                borderWidth: 1.5,
-                                borderColor: colors.success,
                               },
                             ]}
                           >
@@ -1666,6 +2307,8 @@ export function QuizBuilderScreen({
                         value={currentQuestion.explanation || ''}
                         onChangeText={explanation => updateCurrentQuestion({ explanation })}
                         multiline
+                        spellCheck={false}
+                        autoCorrect={false}
                         placeholder="Giải thích ngắn gọn tại sao chọn đáp án đúng..."
                         placeholderTextColor={colors.textMuted}
                         style={[
@@ -1719,34 +2362,84 @@ export function QuizBuilderScreen({
         </View>
       )}
 
-      {/* STEP 1: Quiz Info */}
+      {/* STEP 1: Refined Apple Settings Quiz Config Studio */}
       {step === 1 && (
         <ScrollView
           contentContainerStyle={[
             styles.centeredStepBody,
-            { paddingHorizontal: isTablet ? 36 : 16, paddingBottom: insets.bottom + 40 },
+            { paddingHorizontal: isTablet ? 36 : 16, paddingBottom: insets.bottom + 44, maxWidth: 740 },
           ]}
           showsVerticalScrollIndicator={false}
         >
-          <View style={[styles.formCard, { backgroundColor: colors.card }, softShadow(colors.isDark, 'sm')]}>
-            <Text style={[TYPO.title3, { color: colors.text }]}>Cài đặt bộ đề</Text>
+          {/* Card 1: Basic Info */}
+          <View
+            style={[
+              styles.formCard,
+              { backgroundColor: colors.card, borderRadius: 24, padding: 24, gap: 18 },
+              Platform.OS === 'web'
+                ? ({
+                    boxShadow: colors.isDark
+                      ? '0 8px 24px -6px rgba(0,0,0,0.48)'
+                      : '0 8px 24px -8px rgba(15,23,42,0.07)',
+                  } as unknown as ViewStyle)
+                : softShadow(colors.isDark, 'sm'),
+            ]}
+          >
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
+              <View
+                style={{
+                  width: 40,
+                  height: 40,
+                  borderRadius: 13,
+                  backgroundColor: colors.primarySoft,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                <Ionicons name="settings-outline" size={19} color={colors.primary} />
+              </View>
+              <View>
+                <Text style={{ fontSize: 18, fontWeight: '700', color: colors.text, letterSpacing: -0.35 }}>
+                  Cài đặt bộ đề
+                </Text>
+                <Text style={{ fontSize: 12.5, color: colors.textMuted }}>
+                  Thông tin chung, thời gian làm bài & quy tắc trộn đề
+                </Text>
+              </View>
+            </View>
 
-            <View style={{ gap: 6 }}>
-              <Text style={[styles.label, { color: colors.textSecondary }]}>Tên bộ đề</Text>
+            <View style={{ gap: 7 }}>
+              <Text style={{ fontSize: 12.5, fontWeight: '600', color: colors.textSecondary }}>
+                Tên bộ đề
+              </Text>
               <TextInput
                 value={title}
                 onChangeText={t => {
                   markDirty();
                   setTitle(t);
                 }}
+                spellCheck={false}
+                autoCorrect={false}
                 placeholder="VD: Đề cương giữa kỳ Chương 1–3"
                 placeholderTextColor={colors.textMuted}
-                style={[styles.input, { backgroundColor: colors.cardAlt, color: colors.text }, WEB_INPUT_CLEAN]}
+                style={[
+                  styles.input,
+                  {
+                    backgroundColor: colors.cardAlt,
+                    color: colors.text,
+                    fontSize: 15,
+                    fontWeight: '600',
+                    height: 46,
+                  },
+                  WEB_INPUT_CLEAN,
+                ]}
               />
             </View>
 
-            <View style={{ gap: 6 }}>
-              <Text style={[styles.label, { color: colors.textSecondary }]}>Mô tả</Text>
+            <View style={{ gap: 7 }}>
+              <Text style={{ fontSize: 12.5, fontWeight: '600', color: colors.textSecondary }}>
+                Mô tả ngắn
+              </Text>
               <TextInput
                 value={description}
                 onChangeText={t => {
@@ -1754,99 +2447,215 @@ export function QuizBuilderScreen({
                   setDescription(t);
                 }}
                 multiline
-                placeholder="Ghi chú phạm vi ôn tập..."
+                spellCheck={false}
+                autoCorrect={false}
+                placeholder="Ghi chú phạm vi kiến thức, chương mục ôn tập..."
                 placeholderTextColor={colors.textMuted}
                 style={[
                   styles.input,
-                  { minHeight: 82, textAlignVertical: 'top', backgroundColor: colors.cardAlt, color: colors.text },
+                  {
+                    minHeight: 82,
+                    textAlignVertical: 'top',
+                    backgroundColor: colors.cardAlt,
+                    color: colors.text,
+                    lineHeight: 21,
+                  },
                   WEB_INPUT_CLEAN,
                 ]}
               />
             </View>
+          </View>
 
-            <View style={{ flexDirection: 'row', gap: 12 }}>
-              <View style={{ flex: 1, gap: 6 }}>
-                <Text style={[styles.label, { color: colors.textSecondary }]}>Thời gian (phút)</Text>
-                <TextInput
-                  value={timeLimitText}
-                  onChangeText={t => {
-                    markDirty();
-                    setTimeLimitText(t);
-                  }}
-                  keyboardType="number-pad"
-                  style={[styles.input, { backgroundColor: colors.cardAlt, color: colors.text }, WEB_INPUT_CLEAN]}
-                />
-              </View>
-              <View style={{ flex: 1, gap: 6 }}>
-                <Text style={[styles.label, { color: colors.textSecondary }]}>Chế độ mặc định</Text>
-                <View style={[styles.inlineSegment, { backgroundColor: colors.cardAlt }]}>
-                  {(['practice', 'exam'] as const).map(m => (
-                    <HoverPillButton
-                      key={m}
-                      colors={colors}
-                      variant={defaultMode === m ? 'primary' : 'ghost'}
-                      onPress={() => {
-                        markDirty();
-                        setDefaultMode(m);
-                      }}
-                      style={{ flex: 1 }}
-                      contentStyle={{ height: 34 }}
-                    >
-                      <Text
-                        style={{
-                          fontSize: 12.5,
-                          fontWeight: '600',
-                          color: defaultMode === m ? '#FFFFFF' : colors.textSecondary,
-                        }}
-                      >
-                        {m === 'practice' ? 'Luyện tập' : 'Thi thử'}
-                      </Text>
-                    </HoverPillButton>
-                  ))}
+          {/* Card 2: Time Limit + Default Mode + Apple iOS Switches */}
+          <View
+            style={[
+              styles.formCard,
+              { backgroundColor: colors.card, borderRadius: 24, padding: 24, gap: 20 },
+              Platform.OS === 'web'
+                ? ({
+                    boxShadow: colors.isDark
+                      ? '0 8px 24px -6px rgba(0,0,0,0.48)'
+                      : '0 8px 24px -8px rgba(15,23,42,0.07)',
+                  } as unknown as ViewStyle)
+                : softShadow(colors.isDark, 'sm'),
+            ]}
+          >
+            <View style={{ flexDirection: isTablet ? 'row' : 'column', gap: 16 }}>
+              {/* Time Limit + Quick Presets */}
+              <View style={{ flex: 1, gap: 8 }}>
+                <Text style={{ fontSize: 12.5, fontWeight: '600', color: colors.textSecondary }}>
+                  Thời gian làm bài (phút)
+                </Text>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                  <TextInput
+                    value={timeLimitText}
+                    onChangeText={t => {
+                      markDirty();
+                      setTimeLimitText(t);
+                    }}
+                    keyboardType="number-pad"
+                    style={[
+                      styles.input,
+                      {
+                        width: 82,
+                        height: 44,
+                        textAlign: 'center',
+                        fontSize: 16,
+                        fontWeight: '700',
+                        backgroundColor: colors.cardAlt,
+                        color: colors.text,
+                      },
+                      WEB_INPUT_CLEAN,
+                    ]}
+                  />
+                  <View style={{ flexDirection: 'row', gap: 5, flex: 1, flexWrap: 'wrap' }}>
+                    {[15, 30, 45, 60].map(mins => {
+                      const active = timeLimitText === String(mins);
+                      return (
+                        <Pressable
+                          key={mins}
+                          onPress={() => {
+                            haptics.playSelect();
+                            markDirty();
+                            setTimeLimitText(String(mins));
+                          }}
+                          style={[
+                            {
+                              paddingHorizontal: 10,
+                              height: 36,
+                              borderRadius: 10,
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              backgroundColor: active ? colors.primarySoft : colors.cardAlt,
+                            },
+                            Platform.OS === 'web'
+                              ? ({ cursor: 'pointer' } as unknown as ViewStyle)
+                              : undefined,
+                          ]}
+                        >
+                          <Text
+                            style={{
+                              fontSize: 12.5,
+                              fontWeight: active ? '700' : '500',
+                              color: active ? colors.primary : colors.textSecondary,
+                            }}
+                          >
+                            {mins}p
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
                 </View>
+              </View>
+
+              {/* Floating macOS Mode Switcher */}
+              <View style={{ flex: 1, gap: 8 }}>
+                <Text style={{ fontSize: 12.5, fontWeight: '600', color: colors.textSecondary }}>
+                  Chế độ mặc định
+                </Text>
+                {/* Sliding macOS Mode Switcher (Luyện tập | Thi thử) */}
+                <SlidingSegmentedControl
+                  options={[
+                    {
+                      id: 'practice',
+                      label: 'Luyện tập',
+                      icon: <Ionicons name="bulb-outline" size={15} color={colors.textMuted} />,
+                      activeIcon: <Ionicons name="bulb-outline" size={15} color={colors.primary} />,
+                    },
+                    {
+                      id: 'exam',
+                      label: 'Thi thử',
+                      icon: <Ionicons name="timer-outline" size={15} color={colors.textMuted} />,
+                      activeIcon: <Ionicons name="timer-outline" size={15} color={colors.primary} />,
+                    },
+                  ]}
+                  value={defaultMode}
+                  onChange={next => {
+                    markDirty();
+                    setDefaultMode(next);
+                  }}
+                  trackBg={colors.cardAlt}
+                  activeBg={colors.card}
+                  activeTextColor={colors.text}
+                  inactiveTextColor={colors.textSecondary}
+                  height={36}
+                  padding={4}
+                  borderRadius={13}
+                  fontSize={13}
+                />
               </View>
             </View>
 
-            <View style={[styles.settingsGroup, { backgroundColor: colors.cardAlt }]}>
-              <View style={styles.switchRow}>
-                <View style={{ flex: 1 }}>
-                  <Text style={{ fontSize: 14, fontWeight: '500', color: colors.text }}>
-                    Đảo thứ tự câu hỏi
-                  </Text>
-                  <Text style={{ fontSize: 12, color: colors.textMuted }}>
-                    Xáo trộn câu mỗi khi bắt đầu bài thi
-                  </Text>
+            {/* Clean Apple iOS Toggle Rows */}
+            <View style={{ borderRadius: 16, backgroundColor: colors.cardAlt, overflow: 'hidden' }}>
+              <View style={[styles.switchRow, { paddingHorizontal: 16, paddingVertical: 14 }]}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, flex: 1 }}>
+                  <View
+                    style={{
+                      width: 34,
+                      height: 34,
+                      borderRadius: 10,
+                      backgroundColor: colors.card,
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                    }}
+                  >
+                    <Ionicons name="shuffle-outline" size={16} color={colors.primary} />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={{ fontSize: 14.5, fontWeight: '600', color: colors.text }}>
+                      Đảo thứ tự câu hỏi
+                    </Text>
+                    <Text style={{ fontSize: 12, color: colors.textMuted }}>
+                      Xáo trộn câu mỗi khi bắt đầu bài thi
+                    </Text>
+                  </View>
                 </View>
-                <Switch
+                <StudioToggleSwitch
                   value={shuffleQuestions}
                   onValueChange={v => {
                     markDirty();
                     setShuffleQuestions(v);
                   }}
-                  trackColor={{ false: colors.separator, true: colors.primary }}
-                  thumbColor="#FFFFFF"
+                  activeColor={colors.success}
+                  inactiveColor={colors.isDark ? 'rgba(255,255,255,0.16)' : 'rgba(15,23,42,0.14)'}
                 />
               </View>
 
-              <View style={[styles.hairline, { backgroundColor: colors.separator }]} />
+              <View style={[styles.hairline, { backgroundColor: colors.separator, marginLeft: 62 }]} />
 
-              <View style={styles.switchRow}>
-                <View style={{ flex: 1 }}>
-                  <Text style={{ fontSize: 14, fontWeight: '500', color: colors.text }}>
-                    Đảo thứ tự đáp án A/B/C/D
-                  </Text>
-                  <Text style={{ fontSize: 12, color: colors.textMuted }}>
-                    Tránh học thuộc vị trí phương án
-                  </Text>
+              <View style={[styles.switchRow, { paddingHorizontal: 16, paddingVertical: 14 }]}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, flex: 1 }}>
+                  <View
+                    style={{
+                      width: 34,
+                      height: 34,
+                      borderRadius: 10,
+                      backgroundColor: colors.card,
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                    }}
+                  >
+                    <Ionicons name="swap-horizontal-outline" size={16} color={colors.primary} />
+                  </View>
+                  <View style={{ flex: 1 }}>
+                    <Text style={{ fontSize: 14.5, fontWeight: '600', color: colors.text }}>
+                      Đảo thứ tự đáp án A/B/C/D
+                    </Text>
+                    <Text style={{ fontSize: 12, color: colors.textMuted }}>
+                      Tránh học thuộc vị trí phương án
+                    </Text>
+                  </View>
                 </View>
-                <Switch
+                <StudioToggleSwitch
                   value={shuffleOptions}
                   onValueChange={v => {
                     markDirty();
                     setShuffleOptions(v);
                   }}
-                  trackColor={{ false: colors.separator, true: colors.primary }}
-                  thumbColor="#FFFFFF"
+                  activeColor={colors.success}
+                  inactiveColor={colors.isDark ? 'rgba(255,255,255,0.16)' : 'rgba(15,23,42,0.14)'}
                 />
               </View>
             </View>
@@ -2041,494 +2850,18 @@ export function QuizBuilderScreen({
         </ScrollView>
       )}
 
-      {/* SMART IMPORT & OCR MODAL */}
-      <Modal
+      {/* SMART IMPORT 2.0 INTERACTIVE WORKBENCH MODAL */}
+      <SmartImportWorkbenchModal
         visible={importModalOpen}
-        transparent
-        animationType="fade"
-        supportedOrientations={MODAL_SUPPORTED_ORIENTATIONS}
-        onRequestClose={() => setImportModalOpen(false)}
-      >
-        <View style={[styles.modalOverlay, { backgroundColor: modalBackdropColor }, webModalBlur]}>
-          {Platform.OS !== 'web' && (
-            <BlurView intensity={26} tint={colors.isDark ? 'dark' : 'light'} style={styles.absFill} />
-          )}
-          <Pressable style={styles.absFill} onPress={() => setImportModalOpen(false)} />
-
-          <View
-            style={[
-              styles.modalCard,
-              { maxWidth: 620, backgroundColor: colors.card },
-              softShadow(colors.isDark, 'lg'),
-            ]}
-          >
-            <View style={styles.spaceBetween}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-                <View style={[styles.modalIconBadge, { backgroundColor: colors.primarySoft }]}>
-                  <Ionicons name="sparkles" size={16} color={colors.primary} />
-                </View>
-                <View>
-                  <Text style={[TYPO.title3, { color: colors.text }]}>Smart Import · OCR · AI</Text>
-                  <Text style={{ fontSize: 12, color: colors.textMuted }}>
-                    Nhập file Word/PDF, quét ảnh OCR hoặc để AI Gemini tự biên soạn đề
-                  </Text>
-                </View>
-              </View>
-
-              <HoverPillButton
-                colors={colors}
-                variant="subtle"
-                onPress={() => setImportModalOpen(false)}
-                contentStyle={{ width: 32, height: 32 }}
-              >
-                <Ionicons name="close" size={16} color={colors.text} />
-              </HoverPillButton>
-            </View>
-
-            {/* Top Switcher + Live Counter */}
-            <View style={[styles.spaceBetween, { flexWrap: 'wrap', gap: 8 }]}>
-              <View style={[styles.inlineSegment, { backgroundColor: colors.cardAlt, flex: 1, minWidth: 260 }]}>
-                <HoverPillButton
-                  colors={colors}
-                  variant={importTab === 'text' ? 'primary' : 'ghost'}
-                  onPress={() => setImportTab('text')}
-                  style={{ flex: 1 }}
-                  contentStyle={{ height: 32 }}
-                >
-                  <Text
-                    style={{
-                      fontSize: 12,
-                      fontWeight: '600',
-                      color: importTab === 'text' ? '#FFFFFF' : colors.textSecondary,
-                    }}
-                  >
-                    Dán văn bản
-                  </Text>
-                </HoverPillButton>
-                <HoverPillButton
-                  colors={colors}
-                  variant={importTab === 'ocr' ? 'primary' : 'ghost'}
-                  onPress={() => setImportTab('ocr')}
-                  style={{ flex: 1 }}
-                  contentStyle={{ height: 32 }}
-                >
-                  <Text
-                    style={{
-                      fontSize: 12,
-                      fontWeight: '600',
-                      color: importTab === 'ocr' ? '#FFFFFF' : colors.textSecondary,
-                    }}
-                  >
-                    Quét OCR
-                  </Text>
-                </HoverPillButton>
-                <HoverPillButton
-                  colors={colors}
-                  variant={importTab === 'ai' ? 'primary' : 'ghost'}
-                  onPress={() => setImportTab('ai')}
-                  style={{ flex: 1 }}
-                  contentStyle={{ height: 32, gap: 4 }}
-                >
-                  <Ionicons
-                    name="sparkles"
-                    size={12}
-                    color={importTab === 'ai' ? '#FFFFFF' : colors.primary}
-                  />
-                  <Text
-                    style={{
-                      fontSize: 12,
-                      fontWeight: '600',
-                      color: importTab === 'ai' ? '#FFFFFF' : colors.primary,
-                    }}
-                  >
-                    AI tạo đề
-                  </Text>
-                </HoverPillButton>
-              </View>
-
-              {importTab === 'text' && (
-                <HoverPillButton
-                  colors={colors}
-                  variant="subtle"
-                  onPress={() => {
-                    setRawImportText(SAMPLE_IMPORT_TEXT);
-                    setRawAnswerKey('1B 2B');
-                  }}
-                  contentStyle={{ paddingHorizontal: 12, height: 30 }}
-                >
-                  <Text style={{ fontSize: 11.5, fontWeight: '600', color: colors.primary }}>
-                    Điền mẫu thử
-                  </Text>
-                </HoverPillButton>
-              )}
-            </View>
-
-            <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ gap: 12 }}>
-              {importTab === 'text' ? (
-                <>
-                  {/* Direct Word (.docx) / PDF / TXT Upload Pill */}
-                  <HoverPillButton
-                    colors={colors}
-                    variant="subtle"
-                    onPress={() => {
-                      if (!isExtractingDoc) handlePickDocumentFile();
-                    }}
-                    contentStyle={{
-                      height: 44,
-                      gap: 8,
-                      paddingHorizontal: 16,
-                      backgroundColor: colors.primarySoft,
-                    }}
-                  >
-                    <Ionicons
-                      name={isExtractingDoc ? 'hourglass-outline' : 'document-attach-outline'}
-                      size={17}
-                      color={colors.primary}
-                    />
-                    <Text style={{ fontSize: 13.5, fontWeight: '600', color: colors.primary }}>
-                      {isExtractingDoc
-                        ? 'Đang trích xuất nội dung file...'
-                        : 'Tải lên file Word (.docx), PDF hoặc TXT'}
-                    </Text>
-                  </HoverPillButton>
-
-                  <TextInput
-                    value={rawImportText}
-                    onChangeText={setRawImportText}
-                    multiline
-                    placeholder={'Câu 1: Thủ đô của Việt Nam là gì?\nA. TP.HCM\nB. Hà Nội\nC. Đà Nẵng\nD. Huế'}
-                    placeholderTextColor={colors.textMuted}
-                    style={[
-                      styles.input,
-                      {
-                        minHeight: 168,
-                        textAlignVertical: 'top',
-                        backgroundColor: colors.cardAlt,
-                        color: colors.text,
-                        lineHeight: 22,
-                      },
-                      WEB_INPUT_CLEAN,
-                    ]}
-                  />
-                  <TextInput
-                    value={rawAnswerKey}
-                    onChangeText={setRawAnswerKey}
-                    placeholder="Bảng đáp án nhanh (tùy chọn): VD 1B 2A 3D hoặc BAD..."
-                    placeholderTextColor={colors.textMuted}
-                    style={[
-                      styles.input,
-                      { backgroundColor: colors.cardAlt, color: colors.text },
-                      WEB_INPUT_CLEAN,
-                    ]}
-                  />
-
-                  {/* Smart Auto-Split Option for Long Exam Banks (> 40 questions) */}
-                  {previewImportCount > 40 && onSaveQuizzesBatch && (
-                    <View
-                      style={{
-                        backgroundColor: colors.cardAlt,
-                        borderRadius: 16,
-                        padding: 12,
-                        gap: 8,
-                      }}
-                    >
-                      <View style={styles.spaceBetween}>
-                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                          <Ionicons name="cut-outline" size={14} color={colors.primary} />
-                          <Text style={{ fontSize: 12.5, fontWeight: '600', color: colors.text }}>
-                            Tách nhanh đề dài ({previewImportCount} câu)
-                          </Text>
-                        </View>
-                        {autoSplitChunk && (
-                          <Text style={{ fontSize: 11.5, fontWeight: '600', color: colors.primary }}>
-                            {Math.ceil(previewImportCount / autoSplitChunk)} phần
-                          </Text>
-                        )}
-                      </View>
-                      <View style={{ flexDirection: 'row', gap: 6 }}>
-                        {[
-                          { label: 'Gộp 1 đề', val: null },
-                          { label: '30 câu/phần', val: 30 },
-                          { label: '50 câu/phần', val: 50 },
-                          { label: '100 câu/phần', val: 100 },
-                        ].map(opt => {
-                          const active = autoSplitChunk === opt.val;
-                          return (
-                            <HoverPillButton
-                              key={opt.label}
-                              colors={colors}
-                              variant={active ? 'primary' : 'subtle'}
-                              onPress={() => setAutoSplitChunk(opt.val)}
-                              style={{ flex: 1 }}
-                              contentStyle={{ height: 32 }}
-                            >
-                              <Text
-                                style={{
-                                  fontSize: 11.5,
-                                  fontWeight: '600',
-                                  color: active ? '#FFFFFF' : colors.textSecondary,
-                                }}
-                                numberOfLines={1}
-                              >
-                                {opt.label}
-                              </Text>
-                            </HoverPillButton>
-                          );
-                        })}
-                      </View>
-                    </View>
-                  )}
-
-                  <HoverPillButton
-                    colors={colors}
-                    variant="primary"
-                    onPress={handleExecuteSmartImport}
-                    contentStyle={[
-                      { gap: 8, height: 44 },
-                      previewImportCount > 0 && { backgroundColor: colors.success },
-                    ]}
-                  >
-                    <Ionicons
-                      name={previewImportCount > 0 ? 'checkmark-circle' : 'sparkles'}
-                      size={17}
-                      color="#FFFFFF"
-                    />
-                    <Text style={{ color: '#FFFFFF', fontSize: 14, fontWeight: '600' }}>
-                      {previewImportCount > 0
-                        ? autoSplitChunk && previewImportCount > autoSplitChunk
-                          ? `Nhập & tách thành ${Math.ceil(previewImportCount / autoSplitChunk)} phần (${previewImportCount} câu)`
-                          : `Nhập ngay ${previewImportCount} câu hỏi đã nhận diện`
-                        : 'Phân tích & Thêm câu hỏi'}
-                    </Text>
-                  </HoverPillButton>
-                </>
-              ) : importTab === 'ocr' ? (
-                <SlideOcrScanner
-                  colors={colors}
-                  showToast={showToast}
-                  onAppendExtractedText={extracted => {
-                    setRawImportText(prev => (prev.trim() ? `${prev}\n\n${extracted}` : extracted));
-                    setImportTab('text');
-                  }}
-                />
-              ) : (
-                <View style={{ gap: 12 }}>
-                  {/* Source Buttons: Document OR Slide Image */}
-                  <View style={{ flexDirection: 'row', gap: 8 }}>
-                    <HoverPillButton
-                      colors={colors}
-                      variant="subtle"
-                      onPress={() => {
-                        if (!isExtractingDoc) handlePickAiDocument();
-                      }}
-                      style={{ flex: 1 }}
-                      contentStyle={{ height: 40, gap: 6, backgroundColor: colors.primarySoft }}
-                    >
-                      <Ionicons
-                        name={isExtractingDoc ? 'hourglass-outline' : 'document-text-outline'}
-                        size={15}
-                        color={colors.primary}
-                      />
-                      <Text style={{ fontSize: 12.5, fontWeight: '600', color: colors.primary }}>
-                        {isExtractingDoc ? 'Đang đọc...' : 'Word / PDF / TXT'}
-                      </Text>
-                    </HoverPillButton>
-
-                    <HoverPillButton
-                      colors={colors}
-                      variant="subtle"
-                      onPress={handlePickAiSlideImage}
-                      style={{ flex: 1 }}
-                      contentStyle={{ height: 40, gap: 6, backgroundColor: colors.cardAlt }}
-                    >
-                      <Ionicons name="images-outline" size={15} color={colors.text} />
-                      <Text style={{ fontSize: 12.5, fontWeight: '600', color: colors.text }}>
-                        Ảnh slide ({aiImages.length}/5)
-                      </Text>
-                    </HoverPillButton>
-                  </View>
-
-                  {aiPdfDoc && (
-                    <View
-                      style={{
-                        flexDirection: 'row',
-                        alignItems: 'center',
-                        gap: 10,
-                        padding: 10,
-                        borderRadius: 14,
-                        backgroundColor: colors.primarySoft,
-                      }}
-                    >
-                      <Ionicons name="document-text" size={22} color={colors.primary} />
-                      <View style={{ flex: 1 }}>
-                        <Text
-                          style={{ fontSize: 13, fontWeight: '600', color: colors.text }}
-                          numberOfLines={1}
-                        >
-                          {aiPdfDoc.name}
-                        </Text>
-                        <Text style={{ fontSize: 11.5, color: colors.textSecondary }}>
-                          PDF gốc (hỗ trợ cả trang scan, bảng biểu & công thức)
-                        </Text>
-                      </View>
-                      <Pressable onPress={() => setAiPdfDoc(null)} hitSlop={8} style={{ padding: 4 }}>
-                        <Ionicons name="close-circle" size={20} color={colors.primary} />
-                      </Pressable>
-                    </View>
-                  )}
-
-                  {aiImages.length > 0 && (
-                    <ScrollView
-                      horizontal
-                      showsHorizontalScrollIndicator={false}
-                      contentContainerStyle={{ gap: 8 }}
-                    >
-                      {aiImages.map((img, idx) => (
-                        <View key={`${img.uri}-${idx}`} style={{ position: 'relative' }}>
-                          <Image
-                            source={{ uri: img.uri }}
-                            style={{ width: 64, height: 64, borderRadius: 12 }}
-                          />
-                          <Pressable
-                            onPress={() =>
-                              setAiImages(prev => prev.filter((_, i) => i !== idx))
-                            }
-                            style={{
-                              position: 'absolute',
-                              top: -5,
-                              right: -5,
-                              backgroundColor: colors.card,
-                              borderRadius: 10,
-                            }}
-                          >
-                            <Ionicons name="close-circle" size={18} color={colors.danger} />
-                          </Pressable>
-                        </View>
-                      ))}
-                    </ScrollView>
-                  )}
-
-                  <TextInput
-                    value={aiSourceText}
-                    onChangeText={setAiSourceText}
-                    multiline
-                    placeholder="Dán đoạn giáo trình, ghi chú bài học hoặc chủ đề muốn tạo câu hỏi trắc nghiệm..."
-                    placeholderTextColor={colors.textMuted}
-                    style={[
-                      styles.input,
-                      {
-                        minHeight: 138,
-                        textAlignVertical: 'top',
-                        backgroundColor: colors.cardAlt,
-                        color: colors.text,
-                        lineHeight: 21,
-                      },
-                      WEB_INPUT_CLEAN,
-                    ]}
-                  />
-
-                  {/* Question count + Difficulty */}
-                  <View style={{ gap: 8 }}>
-                    <View style={styles.spaceBetween}>
-                      <Text style={{ fontSize: 12, fontWeight: '600', color: colors.textSecondary }}>
-                        Số câu cần tạo
-                      </Text>
-                      <View style={{ flexDirection: 'row', gap: 6 }}>
-                        {[5, 10, 15, 20, 30].map(cnt => {
-                          const active = aiQuestionCount === cnt;
-                          return (
-                            <Pressable
-                              key={cnt}
-                              onPress={() => setAiQuestionCount(cnt)}
-                              style={{
-                                paddingHorizontal: 10,
-                                paddingVertical: 4,
-                                borderRadius: 999,
-                                backgroundColor: active ? colors.primary : colors.cardAlt,
-                              }}
-                            >
-                              <Text
-                                style={{
-                                  fontSize: 12,
-                                  fontWeight: '600',
-                                  color: active ? '#FFFFFF' : colors.textSecondary,
-                                }}
-                              >
-                                {cnt}
-                              </Text>
-                            </Pressable>
-                          );
-                        })}
-                      </View>
-                    </View>
-
-                    <View style={styles.spaceBetween}>
-                      <Text style={{ fontSize: 12, fontWeight: '600', color: colors.textSecondary }}>
-                        Độ khó
-                      </Text>
-                      <View style={{ flexDirection: 'row', gap: 6 }}>
-                        {(
-                          [
-                            { id: 'easy', label: 'Cơ bản' },
-                            { id: 'medium', label: 'Vừa sức' },
-                            { id: 'hard', label: 'Nâng cao' },
-                          ] as const
-                        ).map(d => {
-                          const active = aiDifficulty === d.id;
-                          return (
-                            <Pressable
-                              key={d.id}
-                              onPress={() => setAiDifficulty(d.id)}
-                              style={{
-                                paddingHorizontal: 11,
-                                paddingVertical: 5,
-                                borderRadius: 999,
-                                backgroundColor: active ? colors.primarySoft : colors.cardAlt,
-                                borderWidth: 1,
-                                borderColor: active ? colors.primary : 'transparent',
-                              }}
-                            >
-                              <Text
-                                style={{
-                                  fontSize: 12,
-                                  fontWeight: '600',
-                                  color: active ? colors.primary : colors.textSecondary,
-                                }}
-                              >
-                                {d.label}
-                              </Text>
-                            </Pressable>
-                          );
-                        })}
-                      </View>
-                    </View>
-                  </View>
-
-                  <HoverPillButton
-                    colors={colors}
-                    variant="primary"
-                    onPress={() => {
-                      if (!isGeneratingAi) handleGenerateQuestionsWithAi();
-                    }}
-                    contentStyle={{ gap: 8, height: 44 }}
-                  >
-                    {isGeneratingAi ? (
-                      <ActivityIndicator size="small" color="#FFFFFF" />
-                    ) : (
-                      <Ionicons name="sparkles" size={17} color="#FFFFFF" />
-                    )}
-                    <Text style={{ color: '#FFFFFF', fontSize: 14, fontWeight: '600' }}>
-                      {isGeneratingAi
-                        ? `Gemini đang biên soạn ${aiQuestionCount} câu hỏi...`
-                        : `Tạo ${aiQuestionCount} câu hỏi bằng AI Gemini`}
-                    </Text>
-                  </HoverPillButton>
-                </View>
-              )}
-            </ScrollView>
-          </View>
-        </View>
-      </Modal>
+        mode="builder"
+        colors={colors}
+        currentSubject={subject}
+        existingQuestions={questions.filter(q => q.content.trim().length > 0)}
+        defaultGroupId={activeGroupId || groups[0]?.id}
+        onClose={() => setImportModalOpen(false)}
+        onCommitImport={handleCommitWorkbenchImport}
+        showToast={showToast}
+      />
 
       {/* BATCH AI AUTO-EXPLAIN MODAL */}
       <Modal
@@ -2550,53 +2883,122 @@ export function QuizBuilderScreen({
               if (!batchExplainRunning) setBatchExplainOpen(false);
             }}
           />
-          <View
+          <SpringModalCard
             style={[
               styles.modalCard,
-              { maxWidth: 460, backgroundColor: colors.card },
-              softShadow(colors.isDark, 'lg'),
+              {
+                maxWidth: 480,
+                backgroundColor: colors.card,
+                borderRadius: 28,
+                padding: 24,
+                gap: 16,
+              },
+              Platform.OS === 'web'
+                ? ({
+                    boxShadow: colors.isDark
+                      ? '0 28px 70px -14px rgba(0,0,0,0.82)'
+                      : '0 28px 70px -18px rgba(15,23,42,0.22)',
+                  } as unknown as ViewStyle)
+                : softShadow(colors.isDark, 'lg'),
             ]}
           >
             <View style={styles.spaceBetween}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-                <View style={[styles.modalIconBadge, { backgroundColor: colors.primarySoft }]}>
-                  <Ionicons name="sparkles" size={16} color={colors.primary} />
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, flex: 1 }}>
+                <View
+                  style={[
+                    styles.modalIconBadge,
+                    { backgroundColor: colors.primarySoft, width: 40, height: 40, borderRadius: 13 },
+                  ]}
+                >
+                  <Ionicons name="sparkles" size={18} color={colors.primary} />
                 </View>
-                <View>
-                  <Text style={[TYPO.title3, { color: colors.text }]}>
-                    AI giải thích hàng loạt
+                <View style={{ flex: 1, gap: 2 }}>
+                  <Text style={{ fontSize: 18, fontWeight: '700', color: colors.text, letterSpacing: -0.35 }}>
+                    Trợ lý AI hàng loạt
                   </Text>
-                  <Text style={{ fontSize: 12, color: colors.textMuted }}>
-                    Điền sẵn lời giải offline cho cả ngân hàng đề
+                  <Text style={{ fontSize: 12.5, color: colors.textMuted }}>
+                    Giải đáp án, viết giải thích hoặc phân loại dạng bài
                   </Text>
                 </View>
               </View>
               {!batchExplainRunning && (
-                <HoverPillButton
-                  colors={colors}
-                  variant="subtle"
-                  onPress={() => setBatchExplainOpen(false)}
-                  contentStyle={{ width: 32, height: 32 }}
+                <Pressable
+                  onPress={() => {
+                    haptics.playSelect();
+                    setBatchExplainOpen(false);
+                  }}
+                  hitSlop={8}
+                  style={({ pressed }) => [
+                    {
+                      width: 32,
+                      height: 32,
+                      borderRadius: 16,
+                      backgroundColor: colors.cardAlt,
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      opacity: pressed ? 0.65 : 1,
+                    },
+                    Platform.OS === 'web' ? ({ cursor: 'pointer' } as unknown as ViewStyle) : undefined,
+                  ]}
                 >
-                  <Ionicons name="close" size={16} color={colors.text} />
-                </HoverPillButton>
+                  <Ionicons name="close" size={16} color={colors.textSecondary} />
+                </Pressable>
               )}
             </View>
 
-            <View style={{ padding: 12, borderRadius: 14, backgroundColor: colors.cardAlt, gap: 4 }}>
-              <Text style={{ fontSize: 13, fontWeight: '600', color: colors.text }}>
-                Hiện có {missingExplanationCount} / {questions.length} câu chưa có lời giải thích
+            {/* Floating macOS Sliding 3-Mode Segmented Control */}
+            <SlidingSegmentedControl
+              options={[
+                { id: 'solve', label: 'Tự giải Đ/A', subtitle: `Thiếu ${missingAnswerCount}` },
+                { id: 'explain', label: 'Giải thích', subtitle: `Thiếu ${missingExplanationCount}` },
+                { id: 'tag', label: 'Gắn Tag', subtitle: `Thiếu ${missingTagCount}` },
+              ]}
+              value={batchAiMode}
+              onChange={next => {
+                if (!batchExplainRunning) setBatchAiMode(next);
+              }}
+              trackBg={colors.cardAlt}
+              activeBg={colors.card}
+              activeTextColor={colors.text}
+              inactiveTextColor={colors.textSecondary}
+              height={46}
+              padding={4}
+              borderRadius={14}
+            />
+
+            {/* Concise Visual Status Card */}
+            <View style={{ padding: 14, borderRadius: 16, backgroundColor: colors.cardAlt, gap: 5 }}>
+              <Text style={{ fontSize: 14, fontWeight: '700', color: colors.text }}>
+                {batchAiMode === 'solve'
+                  ? `${missingAnswerCount} / ${questions.length} câu chưa có đáp án`
+                  : batchAiMode === 'tag'
+                  ? `${missingTagCount} / ${questions.length} câu chưa gắn Tag`
+                  : `${missingExplanationCount} / ${questions.length} câu chưa có lời giải`}
               </Text>
-              <Text style={{ fontSize: 12, color: colors.textMuted, lineHeight: 17 }}>
-                Gemini sẽ xử lý theo từng cụm 10 câu. Sau khi bấm Lưu bộ đề, toàn bộ lời giải sẽ hiển thị tức thì 100% offline.
+              <Text style={{ fontSize: 12.5, color: colors.textSecondary, lineHeight: 19 }}>
+                {batchAiMode === 'solve'
+                  ? 'AI tính từng cụm 5 câu, chọn A/B/C/D, ghi lời giải chi tiết và gắn cờ câu chưa chắc chắn.'
+                  : batchAiMode === 'tag'
+                  ? 'Tự động gom nhóm theo chủ đề để thống kê điểm yếu theo từng dạng bài.'
+                  : 'Tạo lời giải ngắn gọn để xem tức thì 100% offline sau khi bấm Lưu đề.'}
               </Text>
             </View>
 
+            {/* Scope Selector */}
             <View style={{ flexDirection: 'row', gap: 8 }}>
               {(
                 [
-                  { onlyMissing: true, label: `Chỉ câu trống (${missingExplanationCount})` },
-                  { onlyMissing: false, label: `Viết lại toàn bộ (${questions.length})` },
+                  {
+                    onlyMissing: true,
+                    label: `Chỉ câu thiếu (${
+                      batchAiMode === 'solve'
+                        ? missingAnswerCount
+                        : batchAiMode === 'tag'
+                        ? missingTagCount
+                        : missingExplanationCount
+                    })`,
+                  },
+                  { onlyMissing: false, label: `Chạy toàn bộ (${questions.length})` },
                 ] as const
               ).map(opt => {
                 const active = batchExplainOnlyMissing === opt.onlyMissing;
@@ -2604,22 +3006,28 @@ export function QuizBuilderScreen({
                   <Pressable
                     key={String(opt.onlyMissing)}
                     disabled={batchExplainRunning}
-                    onPress={() => setBatchExplainOnlyMissing(opt.onlyMissing)}
-                    style={{
-                      flex: 1,
-                      paddingVertical: 9,
-                      paddingHorizontal: 10,
-                      borderRadius: 12,
-                      alignItems: 'center',
-                      backgroundColor: active ? colors.primarySoft : colors.cardAlt,
-                      borderWidth: 1,
-                      borderColor: active ? colors.primary : 'transparent',
+                    onPress={() => {
+                      haptics.playSelect();
+                      setBatchExplainOnlyMissing(opt.onlyMissing);
                     }}
+                    style={[
+                      {
+                        flex: 1,
+                        height: 38,
+                        borderRadius: 12,
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        backgroundColor: active ? colors.primarySoft : colors.cardAlt,
+                      },
+                      Platform.OS === 'web'
+                        ? ({ cursor: 'pointer' } as unknown as ViewStyle)
+                        : undefined,
+                    ]}
                   >
                     <Text
                       style={{
-                        fontSize: 12,
-                        fontWeight: '600',
+                        fontSize: 12.5,
+                        fontWeight: active ? '700' : '500',
                         color: active ? colors.primary : colors.textSecondary,
                       }}
                     >
@@ -2634,7 +3042,7 @@ export function QuizBuilderScreen({
               <View style={{ gap: 6 }}>
                 <View style={styles.spaceBetween}>
                   <Text style={{ fontSize: 12.5, fontWeight: '600', color: colors.primary }}>
-                    Đang tạo lời giải thích...
+                    Đang xử lý...
                   </Text>
                   <Text
                     style={{
@@ -2649,16 +3057,17 @@ export function QuizBuilderScreen({
                 </View>
                 <View
                   style={{
-                    height: 6,
-                    borderRadius: 3,
+                    height: 7,
+                    borderRadius: 4,
                     backgroundColor: colors.cardAlt,
                     overflow: 'hidden',
+                    position: 'relative',
                   }}
                 >
                   <View
                     style={{
                       height: '100%',
-                      borderRadius: 3,
+                      borderRadius: 4,
                       backgroundColor: colors.primary,
                       width: `${
                         batchExplainProgress.total > 0
@@ -2667,49 +3076,98 @@ export function QuizBuilderScreen({
                       }%`,
                     }}
                   />
+                  <ShimmerSweep active tint="rgba(255,255,255,0.45)" />
                 </View>
               </View>
             )}
 
-            <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 10 }}>
+            {/* Crisp Rounded 14px Footer Actions */}
+            <View style={{ flexDirection: 'row', gap: 10 }}>
               {batchExplainRunning ? (
-                <HoverPillButton
-                  colors={colors}
-                  variant="subtle"
+                <Pressable
                   onPress={() => {
+                    haptics.playSelect();
                     batchAbortRef.current = true;
                   }}
-                  contentStyle={{ paddingHorizontal: 18, height: 40, backgroundColor: colors.dangerSoft }}
+                  style={({ pressed }) => [
+                    {
+                      flex: 1,
+                      height: 44,
+                      borderRadius: 14,
+                      backgroundColor: colors.dangerSoft,
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      opacity: pressed ? 0.72 : 1,
+                    },
+                    Platform.OS === 'web' ? ({ cursor: 'pointer' } as unknown as ViewStyle) : undefined,
+                  ]}
                 >
-                  <Text style={{ fontSize: 13, fontWeight: '600', color: colors.danger }}>
+                  <Text style={{ fontSize: 13.5, fontWeight: '700', color: colors.danger }}>
                     Dừng lại (giữ phần đã xong)
                   </Text>
-                </HoverPillButton>
+                </Pressable>
               ) : (
                 <>
-                  <HoverPillButton
-                    colors={colors}
-                    variant="subtle"
-                    onPress={() => setBatchExplainOpen(false)}
-                    contentStyle={{ paddingHorizontal: 16, height: 40 }}
+                  <Pressable
+                    onPress={() => {
+                      haptics.playSelect();
+                      setBatchExplainOpen(false);
+                    }}
+                    style={({ pressed }) => [
+                      {
+                        height: 44,
+                        paddingHorizontal: 18,
+                        borderRadius: 14,
+                        backgroundColor: colors.cardAlt,
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        opacity: pressed ? 0.72 : 1,
+                      },
+                      Platform.OS === 'web' ? ({ cursor: 'pointer' } as unknown as ViewStyle) : undefined,
+                    ]}
                   >
-                    <Text style={{ fontSize: 13, fontWeight: '600', color: colors.text }}>Đóng</Text>
-                  </HoverPillButton>
-                  <HoverPillButton
-                    colors={colors}
-                    variant="primary"
-                    onPress={handleRunBatchAutoExplain}
-                    contentStyle={{ paddingHorizontal: 18, height: 40, gap: 6 }}
-                  >
-                    <Ionicons name="sparkles" size={15} color="#FFFFFF" />
-                    <Text style={{ fontSize: 13, fontWeight: '600', color: '#FFFFFF' }}>
-                      Bắt đầu điền lời giải
+                    <Text style={{ fontSize: 14, fontWeight: '600', color: colors.textSecondary }}>
+                      Đóng
                     </Text>
-                  </HoverPillButton>
+                  </Pressable>
+                  <Pressable
+                    onPress={handleRunBatchAutoExplain}
+                    style={({ pressed }) => [
+                      { flex: 1, borderRadius: 14, overflow: 'hidden', opacity: pressed ? 0.85 : 1 },
+                      Platform.OS === 'web'
+                        ? ({
+                            cursor: 'pointer',
+                            boxShadow: `0 8px 20px -6px ${hexToRgba(colors.primary, 0.5)}`,
+                          } as unknown as ViewStyle)
+                        : undefined,
+                    ]}
+                  >
+                    <LinearGradient
+                      colors={[hexToRgba(colors.primary, 0.88), colors.primary]}
+                      start={{ x: 0, y: 0 }}
+                      end={{ x: 1, y: 1 }}
+                      style={{
+                        height: 44,
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: 7,
+                      }}
+                    >
+                      <Ionicons name="sparkles" size={16} color="#FFFFFF" />
+                      <Text style={{ fontSize: 14, fontWeight: '700', color: '#FFFFFF' }}>
+                        {batchAiMode === 'solve'
+                          ? 'Bắt đầu AI tự giải'
+                          : batchAiMode === 'tag'
+                          ? 'Bắt đầu phân loại Tag'
+                          : 'Bắt đầu điền lời giải'}
+                      </Text>
+                    </LinearGradient>
+                  </Pressable>
                 </>
               )}
             </View>
-          </View>
+          </SpringModalCard>
         </View>
       </Modal>
 
@@ -2726,7 +3184,7 @@ export function QuizBuilderScreen({
             <BlurView intensity={26} tint={colors.isDark ? 'dark' : 'light'} style={styles.absFill} />
           )}
           <Pressable style={styles.absFill} onPress={() => setKeyModalOpen(false)} />
-          <View
+          <SpringModalCard
             style={[
               styles.modalCard,
               { maxWidth: 460, backgroundColor: colors.card },
@@ -2760,26 +3218,49 @@ export function QuizBuilderScreen({
               ]}
             />
             <View style={{ flexDirection: 'row', justifyContent: 'flex-end', gap: 10 }}>
-              <HoverPillButton
-                colors={colors}
-                variant="subtle"
-                onPress={() => setKeyModalOpen(false)}
-                contentStyle={{ paddingHorizontal: 18, height: 38 }}
+              <Pressable
+                onPress={() => {
+                  haptics.playSelect();
+                  setKeyModalOpen(false);
+                }}
+                style={({ pressed }) => [
+                  {
+                    height: 42,
+                    paddingHorizontal: 18,
+                    borderRadius: 13,
+                    backgroundColor: colors.cardAlt,
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    opacity: pressed ? 0.72 : 1,
+                  },
+                  Platform.OS === 'web' ? ({ cursor: 'pointer' } as unknown as ViewStyle) : undefined,
+                ]}
               >
-                <Text style={{ fontSize: 13, fontWeight: '600', color: colors.text }}>Hủy</Text>
-              </HoverPillButton>
-              <HoverPillButton
-                colors={colors}
-                variant="primary"
+                <Text style={{ fontSize: 13.5, fontWeight: '600', color: colors.textSecondary }}>
+                  Hủy
+                </Text>
+              </Pressable>
+              <Pressable
                 onPress={handleApplyStandaloneKey}
-                contentStyle={{ paddingHorizontal: 20, height: 38, backgroundColor: colors.success }}
+                style={({ pressed }) => [
+                  {
+                    height: 42,
+                    paddingHorizontal: 20,
+                    borderRadius: 13,
+                    backgroundColor: colors.success,
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    opacity: pressed ? 0.85 : 1,
+                  },
+                  Platform.OS === 'web' ? ({ cursor: 'pointer' } as unknown as ViewStyle) : undefined,
+                ]}
               >
-                <Text style={{ color: '#FFFFFF', fontSize: 13, fontWeight: '600' }}>
+                <Text style={{ color: '#FFFFFF', fontSize: 13.5, fontWeight: '700' }}>
                   Áp dụng ngay
                 </Text>
-              </HoverPillButton>
+              </Pressable>
             </View>
-          </View>
+          </SpringModalCard>
         </View>
       </Modal>
 
@@ -2870,44 +3351,74 @@ export function QuizBuilderScreen({
                 Bạn có muốn lưu bộ đề trước khi thoát khỏi trình soạn thảo không?
               </Text>
             </View>
-            <View style={{ gap: 8, marginTop: 4 }}>
-              <HoverPillButton
-                colors={colors}
-                variant="primary"
+            <View style={{ gap: 9, marginTop: 4 }}>
+              <Pressable
                 onPress={handleSaveAll}
-                contentStyle={{ gap: 6, height: 42 }}
+                style={({ pressed }) => [
+                  {
+                    height: 46,
+                    borderRadius: 14,
+                    backgroundColor: colors.primary,
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: 6,
+                    opacity: pressed ? 0.85 : 1,
+                  },
+                  Platform.OS === 'web' ? ({ cursor: 'pointer' } as unknown as ViewStyle) : undefined,
+                ]}
               >
-                <Ionicons name="checkmark" size={16} color="#FFFFFF" />
-                <Text style={{ color: '#FFFFFF', fontSize: 13.5, fontWeight: '600' }}>
+                <Ionicons name="checkmark" size={17} color="#FFFFFF" />
+                <Text style={{ color: '#FFFFFF', fontSize: 14, fontWeight: '700' }}>
                   Lưu & Thoát
                 </Text>
-              </HoverPillButton>
-              <View style={{ flexDirection: 'row', gap: 8 }}>
-                <HoverPillButton
-                  colors={colors}
-                  variant="subtle"
-                  onPress={() => setExitConfirmOpen(false)}
-                  style={{ flex: 1 }}
-                  contentStyle={{ height: 40 }}
+              </Pressable>
+              <View style={{ flexDirection: 'row', gap: 9 }}>
+                <Pressable
+                  onPress={() => {
+                    haptics.playSelect();
+                    setExitConfirmOpen(false);
+                  }}
+                  style={({ pressed }) => [
+                    {
+                      flex: 1,
+                      height: 42,
+                      borderRadius: 13,
+                      backgroundColor: colors.cardAlt,
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      opacity: pressed ? 0.72 : 1,
+                    },
+                    Platform.OS === 'web' ? ({ cursor: 'pointer' } as unknown as ViewStyle) : undefined,
+                  ]}
                 >
-                  <Text style={{ color: colors.text, fontSize: 13, fontWeight: '600' }}>
+                  <Text style={{ color: colors.text, fontSize: 13.5, fontWeight: '600' }}>
                     Tiếp tục sửa
                   </Text>
-                </HoverPillButton>
-                <HoverPillButton
-                  colors={colors}
-                  variant="subtle"
+                </Pressable>
+                <Pressable
                   onPress={() => {
+                    haptics.playSelect();
                     setExitConfirmOpen(false);
                     onClose();
                   }}
-                  style={{ flex: 1 }}
-                  contentStyle={{ height: 40, backgroundColor: colors.dangerSoft }}
+                  style={({ pressed }) => [
+                    {
+                      flex: 1,
+                      height: 42,
+                      borderRadius: 13,
+                      backgroundColor: colors.dangerSoft,
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      opacity: pressed ? 0.72 : 1,
+                    },
+                    Platform.OS === 'web' ? ({ cursor: 'pointer' } as unknown as ViewStyle) : undefined,
+                  ]}
                 >
-                  <Text style={{ color: colors.danger, fontSize: 13, fontWeight: '600' }}>
+                  <Text style={{ color: colors.danger, fontSize: 13.5, fontWeight: '600' }}>
                     Thoát không lưu
                   </Text>
-                </HoverPillButton>
+                </Pressable>
               </View>
             </View>
           </View>
@@ -2942,21 +3453,44 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   topLeft: { flexDirection: 'row', alignItems: 'center', gap: 12, flex: 1, minWidth: 0 },
+  headerIconBox: {
+    width: 38,
+    height: 38,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  headerActionBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingHorizontal: 14,
+    height: 38,
+    borderRadius: 12,
+  },
   closeBtnCircle: { width: 38, height: 38 },
   inlineTitleInput: {
-    fontSize: 15,
-    fontWeight: '600',
-    letterSpacing: -0.2,
+    fontSize: 16,
+    fontWeight: '700',
+    letterSpacing: -0.25,
     paddingVertical: 1,
   },
   topCenter: { alignItems: 'center', justifyContent: 'center' },
   topSegmentTrack: {
     flexDirection: 'row',
-    borderRadius: 999,
+    alignItems: 'center',
+    borderRadius: 13,
     padding: 4,
     gap: 3,
   },
-  topSegmentPill: { paddingHorizontal: 13, height: 30 },
+  topSegmentPill: {
+    paddingHorizontal: 15,
+    height: 32,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   topRight: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   importPillBtn: { gap: 6, paddingHorizontal: 14, height: 38 },
   savePillBtn: { gap: 5, paddingHorizontal: 16, height: 38 },
@@ -2964,15 +3498,39 @@ const styles = StyleSheet.create({
   // Studio Workspace
   studioShell: {
     flex: 1,
-    maxWidth: 1260,
+    maxWidth: 1280,
     width: '100%',
     alignSelf: 'center',
-    gap: 18,
-    paddingTop: 2,
+    gap: 20,
+    paddingTop: 4,
   },
   deckRail: {
     borderRadius: 24,
     overflow: 'hidden',
+  },
+  deckHeaderStack: {
+    paddingHorizontal: 14,
+    paddingTop: 16,
+    paddingBottom: 10,
+    gap: 10,
+  },
+  deckToolStrip: {
+    flexDirection: 'row',
+    gap: 6,
+  },
+  deckToolChip: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    height: 32,
+    borderRadius: 10,
+  },
+  filterMissingPill: {
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 9,
   },
   deckHeader: {
     flexDirection: 'row',
@@ -2982,13 +3540,33 @@ const styles = StyleSheet.create({
     paddingTop: 14,
     paddingBottom: 6,
   },
-  tinyCount: { paddingHorizontal: 8, paddingVertical: 2, borderRadius: 999 },
+  tinyCount: { paddingHorizontal: 8, paddingVertical: 2.5, borderRadius: 8 },
   deckMiniPill: { paddingHorizontal: 9, height: 26 },
   deckIconBtn: { width: 28, height: 28 },
   slideThumbCard: {
-    borderRadius: 16,
-    padding: 12,
+    borderRadius: 15,
+    padding: 13,
+    paddingLeft: 15,
     gap: 6,
+    position: 'relative',
+    overflow: 'hidden',
+  },
+  slideActiveRail: {
+    position: 'absolute',
+    left: 0,
+    top: 10,
+    bottom: 10,
+    width: 3.5,
+    borderTopRightRadius: 4,
+    borderBottomRightRadius: 4,
+  },
+  slideReadyChip: {
+    minWidth: 22,
+    height: 20,
+    paddingHorizontal: 6,
+    borderRadius: 7,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   slideAnswerTag: {
     paddingHorizontal: 7,
@@ -3017,8 +3595,10 @@ const styles = StyleSheet.create({
     gap: 18,
   },
   promptStageCard: {
-    padding: 24,
-    gap: 16,
+    padding: 26,
+    gap: 18,
+    position: 'relative',
+    overflow: 'hidden',
   },
   promptTopBar: {
     flexDirection: 'row',
@@ -3027,26 +3607,33 @@ const styles = StyleSheet.create({
     gap: 10,
     flexWrap: 'wrap',
   },
-  slideNumBadge: { paddingHorizontal: 11, paddingVertical: 5, borderRadius: 999 },
+  slideNumBadge: { paddingHorizontal: 11, paddingVertical: 5, borderRadius: 10 },
   typeSegment: {
     flexDirection: 'row',
-    borderRadius: 999,
+    borderRadius: 11,
     padding: 3,
     gap: 2,
   },
   typeTabBtn: {
-    paddingHorizontal: 11,
-    paddingVertical: 5,
-    borderRadius: 999,
+    paddingHorizontal: 12,
+    paddingVertical: 5.5,
+    borderRadius: 8.5,
   },
   stageIconBtn: { width: 32, height: 32 },
+  stageIconSquare: {
+    width: 34,
+    height: 34,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   heroPromptInput: {
-    fontSize: 20,
-    fontWeight: '500',
-    lineHeight: 29,
-    minHeight: 84,
+    fontSize: 21,
+    fontWeight: '600',
+    lineHeight: 31,
+    minHeight: 82,
     textAlignVertical: 'top',
-    letterSpacing: -0.3,
+    letterSpacing: -0.35,
     paddingVertical: 4,
   },
   mathPreviewBar: {
@@ -3065,18 +3652,27 @@ const styles = StyleSheet.create({
   },
   miniChip: { paddingHorizontal: 12, height: 30 },
 
-  // 2x2 Bento Option Cards
-  optionsBentoGrid: { gap: 12 },
+  // 2x2 Tactile Studio Option Cards
+  optionsBentoGrid: { gap: 14 },
   optionBentoCard: {
-    padding: 16,
-    gap: 10,
-    minHeight: 112,
+    padding: 18,
+    gap: 12,
+    minHeight: 118,
     justifyContent: 'space-between',
+    position: 'relative',
+    overflow: 'hidden',
   },
   optionLetterBadge: {
-    width: 30,
-    height: 30,
-    borderRadius: 10,
+    width: 36,
+    height: 36,
+    borderRadius: 11,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  correctCircleCheck: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -3086,9 +3682,10 @@ const styles = StyleSheet.create({
     height: 28,
   },
   optionCardInput: {
-    fontSize: 14.5,
-    lineHeight: 21,
-    minHeight: 42,
+    fontSize: 15.5,
+    fontWeight: '500',
+    lineHeight: 23,
+    minHeight: 44,
     textAlignVertical: 'top',
   },
 

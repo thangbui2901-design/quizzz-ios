@@ -81,8 +81,19 @@ function makeThemeColors(cfg: {
     text: cfg.text ?? (isDark ? '#F5F7FA' : '#1C1C1E'),
     textSecondary: cfg.textSecondary ?? (isDark ? '#A8B0C2' : '#5E6472'),
     textMuted: cfg.textMuted ?? (isDark ? '#788096' : '#8E8E93'),
-    border: 'transparent',
-    inkBorder: 'transparent',
+    border:
+      cfg.separator ??
+      (isDark
+        ? 'rgba(255, 255, 255, 0.085)'
+        : cfg.isWarm
+        ? 'rgba(92, 74, 52, 0.13)'
+        : 'rgba(15, 23, 42, 0.08)'),
+    inkBorder:
+      isDark
+        ? 'rgba(255, 255, 255, 0.14)'
+        : cfg.isWarm
+        ? 'rgba(92, 74, 52, 0.22)'
+        : 'rgba(15, 23, 42, 0.14)',
     separator:
       cfg.separator ?? (isDark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(60, 60, 67, 0.09)'),
     primary: cfg.primary,
@@ -114,38 +125,40 @@ function makeThemeColors(cfg: {
 export const THEME_PRESETS: ThemePreset[] = [
   {
     id: 'oled-obsidian',
-    name: 'OLED Obsidian',
+    name: 'Apple Dark',
     isDark: true,
-    accent: '#6366F1',
-    previewBars: ['#818CF8', '#38BDF8', '#34D399', '#F472B6'],
+    accent: '#0A84FF',
+    previewBars: ['#0A84FF', '#6366F1', '#30D158', '#FF9F0A'],
     colors: makeThemeColors({
       isDark: true,
       bg: '#000000',
-      sidebarBg: '#0E0E11',
-      card: '#16161A',
-      cardAlt: '#222228',
-      primary: '#6366F1',
+      sidebarBg: '#121214',
+      card: '#1C1C1E',
+      cardAlt: '#2C2C2E',
+      primary: '#0A84FF',
       text: '#F5F5F7',
-      textSecondary: '#A1A1AA',
-      textMuted: '#71717A',
+      textSecondary: '#AEAEB2',
+      textMuted: '#8E8E93',
+      separator: 'rgba(255, 255, 255, 0.09)',
     }),
   },
   {
     id: 'lavender-daylight',
-    name: 'Lavender Light',
+    name: 'Apple Light',
     isDark: false,
-    accent: '#7C3AED',
-    previewBars: ['#7C3AED', '#0EA5E9', '#10B981', '#EC4899'],
+    accent: '#007AFF',
+    previewBars: ['#007AFF', '#5856D6', '#34C759', '#FF9500'],
     colors: makeThemeColors({
       isDark: false,
-      bg: '#F4F1FA',
-      sidebarBg: '#ECE7F7',
+      bg: '#F5F5F7',
+      sidebarBg: '#EFEFF4',
       card: '#FFFFFF',
-      cardAlt: '#EAE5F6',
-      primary: '#7C3AED',
-      text: '#1E1B2E',
-      textSecondary: '#5B5572',
-      textMuted: '#8B84A3',
+      cardAlt: '#F2F2F7',
+      primary: '#007AFF',
+      text: '#1D1D1F',
+      textSecondary: '#6E6E73',
+      textMuted: '#86868B',
+      separator: 'rgba(60, 60, 67, 0.09)',
     }),
   },
   {
@@ -153,28 +166,28 @@ export const THEME_PRESETS: ThemePreset[] = [
     name: 'Kem Sáng',
     isDark: false,
     accent: '#C66E4E',
-    previewBars: ['#C66E4E', '#32865E', '#CC852B', '#A87C64'],
+    previewBars: ['#C66E4E', '#32865E', '#CC852B', '#007AFF'],
     colors: makeThemeColors({
       isDark: false,
       isWarm: true,
-      bg: '#F8F5EE',
-      sidebarBg: '#F1ECE2',
-      card: '#FFFEFB',
-      cardAlt: '#EFEAE0',
+      bg: '#F7F4EE',
+      sidebarBg: '#EFECE4',
+      card: '#FFFFFF',
+      cardAlt: '#F2EFE8',
       primary: '#C66E4E',
-      text: '#221F1B',
-      textSecondary: '#6A635A',
-      textMuted: '#8F877D',
-      separator: 'rgba(92, 74, 52, 0.11)',
+      text: '#1D1B18',
+      textSecondary: '#6A655D',
+      textMuted: '#8E887E',
+      separator: 'rgba(92, 74, 52, 0.10)',
       success: '#32865E',
       successSoft: 'rgba(50, 134, 94, 0.13)',
       danger: '#D44D42',
       dangerSoft: 'rgba(212, 77, 66, 0.12)',
       warning: '#CC852B',
       warningSoft: 'rgba(204, 133, 43, 0.14)',
-      info: '#4A7C9B',
-      infoSoft: 'rgba(74, 124, 155, 0.13)',
-      overlay: 'rgba(34, 28, 22, 0.34)',
+      info: '#007AFF',
+      infoSoft: 'rgba(0, 122, 255, 0.12)',
+      overlay: 'rgba(29, 27, 24, 0.34)',
     }),
   },
 ];
@@ -221,6 +234,8 @@ const IOS_FONT = Platform.select({
   default: undefined,
 });
 
+export const EDITORIAL_SERIF = IOS_FONT;
+
 export const TYPO: Record<
   'largeTitle' | 'title2' | 'title3' | 'headline' | 'body' | 'subhead' | 'caption' | 'metric' | 'eyebrow',
   TextStyle
@@ -229,15 +244,15 @@ export const TYPO: Record<
     fontFamily: IOS_FONT,
     fontSize: 32,
     fontWeight: '700',
-    letterSpacing: -0.7,
+    letterSpacing: -0.75,
     lineHeight: 38,
   },
   title2: {
     fontFamily: IOS_FONT,
-    fontSize: 20,
-    fontWeight: '600',
-    letterSpacing: -0.4,
-    lineHeight: 25,
+    fontSize: 21,
+    fontWeight: '700',
+    letterSpacing: -0.45,
+    lineHeight: 26,
   },
   title3: {
     fontFamily: IOS_FONT,
@@ -332,18 +347,41 @@ export interface SubjectIconOption {
 
 export const SUBJECT_ICONS: SubjectIconOption[] = [
   { key: 'BookOpen', ionicon: 'book-outline', label: 'Sách' },
+  { key: 'Cpu', ionicon: 'cpu-outline', label: 'Phần cứng' },
+  { key: 'Terminal', ionicon: 'terminal-outline', label: 'Hệ thống' },
+  { key: 'Network', ionicon: 'network-outline', label: 'Mạng' },
+  { key: 'Landmark', ionicon: 'landmark-outline', label: 'Ngân hàng' },
+  { key: 'Compass', ionicon: 'compass-outline', label: 'Tư tưởng' },
+  { key: 'Scale', ionicon: 'library-outline', label: 'Xã hội / Luật' },
   { key: 'Calculator', ionicon: 'calculator-outline', label: 'Toán' },
-  { key: 'FlaskConical', ionicon: 'flask-outline', label: 'Khoa học' },
+  { key: 'Code2', ionicon: 'code-outline', label: 'Lập trình' },
   { key: 'Globe', ionicon: 'globe-outline', label: 'Ngoại ngữ' },
-  { key: 'Brain', ionicon: 'bulb-outline', label: 'Tư duy' },
-  { key: 'FileText', ionicon: 'document-text-outline', label: 'Tài liệu' },
-  { key: 'GraduationCap', ionicon: 'school-outline', label: 'Học thuật' },
+  { key: 'FlaskConical', ionicon: 'flask-outline', label: 'Khoa học' },
   { key: 'Briefcase', ionicon: 'briefcase-outline', label: 'Kinh tế' },
   { key: 'HeartPulse', ionicon: 'medkit-outline', label: 'Y dược' },
-  { key: 'Scale', ionicon: 'library-outline', label: 'Luật / Sử' },
+  { key: 'GraduationCap', ionicon: 'school-outline', label: 'Học thuật' },
 ];
 
-export function resolveSubjectIonicon(iconKey?: string): string {
+export function resolveSubjectIonicon(iconKey?: string, subjectName?: string): string {
+  if (iconKey && iconKey !== 'BookOpen' && iconKey !== 'book-outline') {
+    const found = SUBJECT_ICONS.find(i => i.key === iconKey);
+    if (found) return found.ionicon;
+  }
+  if (subjectName) {
+    const lower = subjectName.toLowerCase();
+    if (/ngân hàng|tín dụng|tài chính|kế toán|tiền tệ/.test(lower)) return 'landmark-outline';
+    if (/hệ điều hành|nlhdh|os\b|linux|unix/.test(lower)) return 'terminal-outline';
+    if (/kiến trúc máy tính|ktmt|phần cứng|vi xử lý/.test(lower)) return 'cpu-outline';
+    if (/mạng|network|internet|truyền thông/.test(lower)) return 'network-outline';
+    if (/lập trình|code|c\+\+|java|python|web|thuật toán|cơ sở dữ liệu|sql/.test(lower)) return 'code-outline';
+    if (/tư tưởng|hcm|hồ chí minh|lịch sử|đảng/.test(lower)) return 'compass-outline';
+    if (/cnxh|triết|mác|pháp luật|luật|chính trị|kinh tế chính trị/.test(lower)) return 'library-outline';
+    if (/toán|giải tích|đại số|xác suất|thống kê/.test(lower)) return 'calculator-outline';
+    if (/anh|english|ielts|toeic|nhật|hàn|trung|pháp/.test(lower)) return 'languages-outline';
+    if (/lý|hóa|sinh|khoa học/.test(lower)) return 'atom-outline';
+    if (/kinh tế|quản trị|marketing|thương mại/.test(lower)) return 'briefcase-outline';
+    if (/y học|dược|giải phẫu|điều dưỡng/.test(lower)) return 'medkit-outline';
+  }
   const found = SUBJECT_ICONS.find(i => i.key === iconKey);
   return found ? found.ionicon : 'book-outline';
 }

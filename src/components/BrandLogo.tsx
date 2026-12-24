@@ -1,41 +1,134 @@
-import React from 'react';
-import { View, StyleSheet, StyleProp, ViewStyle } from 'react-native';
-import Svg, { Defs, LinearGradient, Stop, Rect, Circle, Path } from 'react-native-svg';
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  View,
+  Animated,
+  Platform,
+  StyleSheet,
+  StyleProp,
+  ViewStyle,
+} from 'react-native';
+import { LOGO_COLORS, QuizzzVectorLogoStatic } from './QuizzzLogoArtwork';
+import { getGlobalReduceMotion } from './AnimatedPrimitives';
+
+export interface BrandDockRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+type MeasureFn = () => Promise<BrandDockRect | null>;
+type DockVisibilityListener = (hidden: boolean, landBounce: boolean) => void;
+
+let _activeDockMeasure: MeasureFn | null = null;
+let _dockLogoHidden = false;
+const _dockListeners = new Set<DockVisibilityListener>();
+
+export function setBrandDockLogoHidden(hidden: boolean, landBounce = false): void {
+  _dockLogoHidden = hidden;
+  _dockListeners.forEach(fn => fn(hidden, landBounce));
+}
+
+export async function measureBrandLogoTarget(): Promise<BrandDockRect | null> {
+  if (!_activeDockMeasure) return null;
+  try {
+    return await _activeDockMeasure();
+  } catch {
+    return null;
+  }
+}
 
 interface BrandLogoProps {
   size?: number;
   style?: StyleProp<ViewStyle>;
   withShadow?: boolean;
   variant?: 'default' | 'warm';
+  /** Marks this corner instance as the landing destination for the Welcome Splash logo flight. */
+  dockTarget?: boolean;
 }
 
 /**
- * Retina-sharp 0 KB SVG Quizzz Brand Mark matching the new Warm Cream + Royal Purple + Amber logo:
- * - Soft cream squircle canvas (#FCF8F0) with warm peach & pastel lilac corner accents
- * - Dimensional purple Q ring (#7732C6) with deep-indigo inner crescent & rounded pill tail (#481B8C)
- * - Golden-amber checkmark (#FFAE24) and twin energetic sparks at top-right
+ * Retina-sharp Vector SVG Quizzz Brand Mark (Warm Cream + Espresso + Golden Amber):
+ * - Matches the 8-layer `AnimatedQuizzzLogo` pixel-for-pixel so landing at the top-left corner is seamless
+ * - Supports `dockTarget` shared-element landing coordination from `WelcomeSplashScreen`
  */
 export const BrandLogo = React.memo(function BrandLogo({
   size = 44,
   style,
   withShadow = true,
-  variant = 'default',
+  dockTarget = false,
 }: BrandLogoProps) {
-  const radius = Math.round(size * 0.27);
-  const gradId = variant === 'warm' ? 'qRingWarm' : 'qRingDef';
+  const radius = Math.round(size * 0.25);
+  const hostRef = useRef<React.ComponentRef<typeof View>>(null);
+  const [hidden, setHidden] = useState(dockTarget ? _dockLogoHidden : false);
+  const landScale = useRef(new Animated.Value(1)).current;
+
+  useEffect(() => {
+    if (!dockTarget) return;
+
+    const measureFn: MeasureFn = () =>
+      new Promise(resolve => {
+        const node = hostRef.current;
+        if (!node || typeof node.measureInWindow !== 'function') {
+          resolve(null);
+          return;
+        }
+        node.measureInWindow((x, y, width, height) => {
+          if (width > 6 && height > 6 && Number.isFinite(x) && Number.isFinite(y)) {
+            resolve({ x, y, width, height });
+          } else {
+            resolve(null);
+          }
+        });
+      });
+
+    _activeDockMeasure = measureFn;
+    setHidden(_dockLogoHidden);
+
+    const listener: DockVisibilityListener = (nextHidden, landBounce) => {
+      setHidden(nextHidden);
+      if (!nextHidden && landBounce && !getGlobalReduceMotion()) {
+        landScale.setValue(1.1);
+        Animated.spring(landScale, {
+          toValue: 1,
+          speed: 26,
+          bounciness: 10,
+          useNativeDriver: true,
+        }).start();
+      } else {
+        landScale.setValue(1);
+      }
+    };
+
+    _dockListeners.add(listener);
+    return () => {
+      _dockListeners.delete(listener);
+      if (_activeDockMeasure === measureFn) {
+        _activeDockMeasure = null;
+      }
+    };
+  }, [dockTarget, landScale]);
 
   return (
-    <View
+    <Animated.View
+      ref={hostRef}
+      collapsable={false}
       style={[
         {
           width: size,
           height: size,
           borderRadius: radius,
-          backgroundColor: '#FCF8F0',
-          borderWidth: StyleSheet.hairlineWidth,
-          borderColor: 'rgba(72, 27, 140, 0.14)',
+          backgroundColor: LOGO_COLORS.creamBg,
+          opacity: hidden ? 0 : 1,
+          transform: [{ scale: landScale }],
         },
-        withShadow && styles.shadow,
+        withShadow &&
+          (Platform.OS === 'web'
+            ? ({
+                boxShadow:
+                  '0 6px 18px -4px rgba(74, 37, 17, 0.24), 0 2px 6px rgba(255, 179, 26, 0.14)',
+              } as unknown as ViewStyle)
+            : styles.shadow),
         style,
       ]}
     >
@@ -47,67 +140,18 @@ export const BrandLogo = React.memo(function BrandLogo({
           overflow: 'hidden',
         }}
       >
-        <Svg width={size} height={size} viewBox="0 0 200 200">
-          <Defs>
-            <LinearGradient id={gradId} x1="15%" y1="5%" x2="85%" y2="95%">
-              <Stop offset="0%" stopColor="#893CE0" />
-              <Stop offset="60%" stopColor="#722BC0" />
-              <Stop offset="100%" stopColor="#581EA2" />
-            </LinearGradient>
-          </Defs>
-
-          {/* Warm Cream Canvas + Organic Peach & Lilac Corner Waves */}
-          <Rect x="0" y="0" width="200" height="200" fill="#FCF8F0" />
-          <Path d="M 0 0 L 88 0 C 82 48, 36 44, 0 96 Z" fill="#FDE2BE" />
-          <Path d="M 200 104 C 166 116, 152 152, 114 200 L 200 200 Z" fill="#E5D4F8" />
-
-          {/* Dimensional Purple Q Ring */}
-          <Circle cx="97" cy="100" r="48" stroke={`url(#${gradId})`} strokeWidth="26" fill="none" />
-          {/* Deep Royal-Indigo Inner Shadow Crescent (bottom-left sweep) */}
-          <Path
-            d="M 94 52 C 58 55, 42 84, 52 119 C 61 146, 94 156, 120 143 C 92 146, 70 130, 68 103 C 66 76, 79 59, 98 54 Z"
-            fill="#481B8C"
-          />
-
-          {/* Chunky Rounded Q Tail Pill */}
-          <Path
-            d="M 118 118 L 143 139"
-            stroke="#481B8C"
-            strokeWidth="26"
-            strokeLinecap="round"
-          />
-
-          {/* Golden-Amber Rounded Checkmark inside Q */}
-          <Path
-            d="M 81 101 L 94 114 L 116 90"
-            stroke="#FFAE24"
-            strokeWidth="15.5"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            fill="none"
-          />
-
-          {/* Twin Golden-Amber Spark Droplets (top-right) */}
-          <Path
-            d="M 142 56 L 148 34 C 150 28, 160 30, 158 37 L 149 58 C 147 61, 141 59, 142 56 Z"
-            fill="#FFAE24"
-          />
-          <Path
-            d="M 156 67 L 173 53 C 178 49, 185 57, 179 62 L 161 73 C 157 75, 153 70, 156 67 Z"
-            fill="#FFAE24"
-          />
-        </Svg>
+        <QuizzzVectorLogoStatic size={size} />
       </View>
-    </View>
+    </Animated.View>
   );
 });
 
 const styles = StyleSheet.create({
   shadow: {
-    shadowColor: '#481B8C',
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.18,
-    shadowRadius: 16,
+    shadowColor: '#4A2511',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.22,
+    shadowRadius: 14,
     elevation: 6,
   },
 });

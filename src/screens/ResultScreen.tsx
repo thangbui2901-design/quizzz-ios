@@ -16,7 +16,13 @@ import { QuizAttempt, Quiz, Question } from '../types';
 import { AppColors, TYPO, useResponsive } from '../theme/theme';
 import { evaluateQuestionAnswer, formatDuration } from '../utils/parser';
 import { MathText } from '../components/MathText';
-import { FadeInSlide } from '../components/AnimatedPrimitives';
+import { RichQuestionContent } from '../components/RichQuestionContent';
+import {
+  FadeInSlide,
+  CountUpText,
+  ShimmerSweep,
+  getGlobalReduceMotion,
+} from '../components/AnimatedPrimitives';
 import { SpotlightCard, HoverPillButton } from '../components/LuxuryPrimitives';
 import { haptics } from '../utils/haptics';
 import { soundEffects } from '../utils/soundEffects';
@@ -25,18 +31,18 @@ import { AiTutorModal, AiTutorContext, FormattedProse } from '../components/AiTu
 
 const AnimatedCircle = Animated.createAnimatedComponent(Circle);
 
-const CONFETTI_PIECES = Array.from({ length: 22 }, (_, i) => {
-  const spread = ((i % 11) - 5) * 34 + (i % 2 === 0 ? 10 : -10);
-  const colors = ['#6366F1', '#34D399', '#FACC15', '#38BDF8', '#F472B6', '#FB923C'];
+const CONFETTI_PIECES = Array.from({ length: 16 }, (_, i) => {
+  const spread = ((i % 9) - 4) * 36 + (i % 2 === 0 ? 8 : -8);
+  const colors = ['#007AFF', '#34C759', '#FF9500', '#AF52DE', '#5AC8FA', '#FF2D55'];
   return {
     id: i,
     dx: spread,
-    dy: 170 + (i % 5) * 44,
-    rot: (i % 2 === 0 ? 1 : -1) * (180 + (i % 4) * 90),
-    w: i % 3 === 0 ? 9 : 7,
-    h: i % 3 === 0 ? 9 : 13,
+    dy: 160 + (i % 4) * 40,
+    rot: (i % 2 === 0 ? 1 : -1) * (160 + (i % 4) * 80),
+    w: i % 3 === 0 ? 8 : 6,
+    h: i % 3 === 0 ? 8 : 11,
     color: colors[i % colors.length],
-    delay: (i % 6) * 45,
+    delay: (i % 5) * 45,
   };
 });
 
@@ -46,6 +52,10 @@ function ConfettiBurst() {
   const anims = useRef(CONFETTI_PIECES.map(() => new Animated.Value(0))).current;
 
   useEffect(() => {
+    if (getGlobalReduceMotion()) {
+      setDone(true);
+      return;
+    }
     const parallel = Animated.parallel(
       anims.map((val, idx) =>
         Animated.sequence([
@@ -163,6 +173,11 @@ function ScoreRing({
   const [displayPct, setDisplayPct] = useState(0);
 
   useEffect(() => {
+    if (getGlobalReduceMotion()) {
+      setDisplayPct(clamped);
+      ringAnim.setValue(clamped);
+      return;
+    }
     ringAnim.setValue(0);
     const id = ringAnim.addListener(({ value }) => {
       setDisplayPct(Math.round(value));
@@ -298,6 +313,12 @@ export function ResultScreen({
   };
 
   useEffect(() => {
+    if (getGlobalReduceMotion()) {
+      setDisplayScore(Number(attempt.scoreTenScale.toFixed(1)));
+      scoreAnim.setValue(attempt.scoreTenScale);
+      if (attempt.accuracyPercent >= 80) soundEffects.playCelebration();
+      return;
+    }
     scoreAnim.setValue(0);
     const id = scoreAnim.addListener(({ value }) => {
       setDisplayScore(Number(value.toFixed(1)));
@@ -432,168 +453,119 @@ export function ResultScreen({
           </HoverPillButton>
         </View>
 
-        {/* Asymmetrical Bento Hero Summary */}
+        {/* Apple Fitness Unified Hero Summary Card */}
         <FadeInSlide delay={20}>
-          <View style={[styles.heroBentoRow, !isTablet && { flexDirection: 'column' }]}>
-            {/* Left Hero Card: Score Ring + Verdict + Refined Actions */}
-            <SpotlightCard
-              colors={colors}
-              accentColor={scoreColor}
-              ambientCorner
-              hoverLift={false}
-              style={{ flex: isTablet ? 1.38 : undefined }}
-              contentStyle={styles.heroScoreCard}
-            >
-              <View style={styles.spaceBetween}>
-                <View style={[styles.verdictChip, { backgroundColor: scoreSoft }]}>
-                  <View style={[styles.verdictDot, { backgroundColor: scoreColor }]} />
-                  <Text style={{ fontSize: 12, fontWeight: '600', color: scoreColor }}>
-                    {verdictLabel}
-                  </Text>
-                </View>
+          <SpotlightCard
+            colors={colors}
+            accentColor={scoreColor}
+            hoverLift={false}
+            borderRadius={24}
+            contentStyle={styles.heroScoreCard}
+          >
+            <View style={styles.spaceBetween}>
+              <View style={[styles.verdictChip, { backgroundColor: scoreSoft }]}>
+                <View style={[styles.verdictDot, { backgroundColor: scoreColor }]} />
+                <Text style={{ fontSize: 12, fontWeight: '700', color: scoreColor }}>
+                  {verdictLabel}
+                </Text>
+              </View>
 
-                <View style={[styles.modeChip, { backgroundColor: colors.cardAlt }]}>
-                  <Text style={{ fontSize: 11.5, fontWeight: '600', color: colors.textSecondary }}>
-                    {attempt.mode === 'exam' ? 'Thi thử' : 'Luyện tập'}
+              <View style={[styles.modeChip, { backgroundColor: colors.cardAlt }]}>
+                <Text style={{ fontSize: 11.5, fontWeight: '600', color: colors.textSecondary }}>
+                  {attempt.mode === 'exam' ? 'Thi thử' : 'Luyện tập'}
+                </Text>
+              </View>
+            </View>
+
+            <View style={styles.scoreMainRow}>
+              <ScoreRing
+                percent={attempt.accuracyPercent}
+                size={isTablet ? 104 : 90}
+                strokeWidth={8.5}
+                color={scoreColor}
+                secondaryColor={scoreSecondary}
+                trackColor={colors.cardAlt}
+                textColor={colors.text}
+              />
+
+              <View style={{ flex: 1, gap: 6 }}>
+                <Text style={[styles.quizHeading, { color: colors.text }]} numberOfLines={2}>
+                  {attempt.quizTitle}
+                </Text>
+                <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 6 }}>
+                  <Text style={[styles.bigScore, { color: scoreColor }]}>
+                    {displayScore.toFixed(1)}
+                  </Text>
+                  <Text style={{ fontSize: 14, fontWeight: '500', color: colors.textMuted }}>
+                    / 10 điểm
                   </Text>
                 </View>
               </View>
+            </View>
 
-              <View style={styles.scoreMainRow}>
-                <ScoreRing
-                  percent={attempt.accuracyPercent}
-                  size={isTablet ? 106 : 92}
-                  strokeWidth={8.5}
-                  color={scoreColor}
-                  secondaryColor={scoreSecondary}
-                  trackColor={colors.cardAlt}
-                  textColor={colors.text}
+            {/* Unified Borderless 4-Stat Apple Fitness Strip */}
+            <View style={[styles.unifiedStatStrip, { backgroundColor: colors.cardAlt }]}>
+              <View style={styles.unifiedStatItem}>
+                <CountUpText
+                  value={attempt.correctCount}
+                  style={[styles.statValue, { color: colors.success }]}
                 />
-
-                <View style={{ flex: 1, gap: 6 }}>
-                  <Text style={[styles.quizHeading, { color: colors.text }]} numberOfLines={2}>
-                    {attempt.quizTitle}
-                  </Text>
-                  <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 6 }}>
-                    <Text style={[styles.bigScore, { color: scoreColor }]}>
-                      {displayScore.toFixed(1)}
-                    </Text>
-                    <Text style={{ fontSize: 14, fontWeight: '500', color: colors.textMuted }}>
-                      / 10 điểm
-                    </Text>
-                  </View>
-                </View>
+                <Text style={[styles.statLabel, { color: colors.textMuted }]}>Câu đúng</Text>
               </View>
+              <View style={[styles.unifiedStatDiv, { backgroundColor: colors.separator }]} />
+              <View style={styles.unifiedStatItem}>
+                <CountUpText
+                  value={attempt.wrongCount}
+                  style={[styles.statValue, { color: colors.danger }]}
+                />
+                <Text style={[styles.statLabel, { color: colors.textMuted }]}>Câu sai</Text>
+              </View>
+              <View style={[styles.unifiedStatDiv, { backgroundColor: colors.separator }]} />
+              <View style={styles.unifiedStatItem}>
+                <CountUpText
+                  value={attempt.skippedCount}
+                  style={[styles.statValue, { color: colors.text }]}
+                />
+                <Text style={[styles.statLabel, { color: colors.textMuted }]}>Bỏ qua</Text>
+              </View>
+              <View style={[styles.unifiedStatDiv, { backgroundColor: colors.separator }]} />
+              <View style={styles.unifiedStatItem}>
+                <Text style={[styles.statValue, { color: colors.primary }]}>
+                  {formatDuration(attempt.durationSeconds)}
+                </Text>
+                <Text style={[styles.statLabel, { color: colors.textMuted }]}>Thời gian</Text>
+              </View>
+            </View>
 
-              {/* Refined Compact Rounded Action Pills */}
-              <View style={styles.heroActions}>
-                {wrongQuestions.length > 0 && (
-                  <HoverPillButton
-                    colors={colors}
-                    variant="subtle"
-                    onPress={() => onRetryWrong(wrongQuestions)}
-                    contentStyle={[styles.heroActionBtn, { backgroundColor: colors.dangerSoft }]}
-                  >
-                    <Ionicons name="flame" size={15} color={colors.danger} />
-                    <Text style={{ fontSize: 13, fontWeight: '600', color: colors.danger }}>
-                      Ôn {wrongQuestions.length} câu sai
-                    </Text>
-                  </HoverPillButton>
-                )}
-
+            {/* Clean Apple Action Pills */}
+            <View style={styles.heroActions}>
+              {wrongQuestions.length > 0 && (
                 <HoverPillButton
                   colors={colors}
-                  variant="primary"
-                  onPress={onRetryAll}
-                  contentStyle={styles.heroActionBtn}
+                  variant="subtle"
+                  onPress={() => onRetryWrong(wrongQuestions)}
+                  contentStyle={[styles.heroActionBtn, { backgroundColor: colors.dangerSoft }]}
                 >
-                  <Ionicons name="refresh" size={15} color="#FFFFFF" />
-                  <Text style={{ fontSize: 13, fontWeight: '600', color: '#FFFFFF' }}>
-                    Làm lại toàn bộ
+                  <Ionicons name="flame" size={15} color={colors.danger} />
+                  <Text style={{ fontSize: 13, fontWeight: '600', color: colors.danger }}>
+                    Ôn {wrongQuestions.length} câu sai
                   </Text>
                 </HoverPillButton>
-              </View>
-            </SpotlightCard>
+              )}
 
-            {/* Right 2x2 Bento Stat Cluster */}
-            <View style={[styles.statsBentoGrid, { flex: isTablet ? 1 : undefined }]}>
-              <SpotlightCard
+              <HoverPillButton
                 colors={colors}
-                accentColor={colors.success}
-                ambientCorner
-                borderRadius={20}
-                style={styles.statTileWrap}
-                contentStyle={styles.statTile}
+                variant="primary"
+                onPress={onRetryAll}
+                contentStyle={styles.heroActionBtn}
               >
-                <View style={[styles.statMedallion, { backgroundColor: colors.successSoft }]}>
-                  <Ionicons name="checkmark-circle" size={17} color={colors.success} />
-                </View>
-                <View>
-                  <Text style={[styles.statValue, { color: colors.success }]}>
-                    {attempt.correctCount}
-                  </Text>
-                  <Text style={[styles.statLabel, { color: colors.textMuted }]}>Câu đúng</Text>
-                </View>
-              </SpotlightCard>
-
-              <SpotlightCard
-                colors={colors}
-                accentColor={colors.danger}
-                ambientCorner
-                borderRadius={20}
-                style={styles.statTileWrap}
-                contentStyle={styles.statTile}
-              >
-                <View style={[styles.statMedallion, { backgroundColor: colors.dangerSoft }]}>
-                  <Ionicons name="close-circle" size={17} color={colors.danger} />
-                </View>
-                <View>
-                  <Text style={[styles.statValue, { color: colors.danger }]}>
-                    {attempt.wrongCount}
-                  </Text>
-                  <Text style={[styles.statLabel, { color: colors.textMuted }]}>Câu sai</Text>
-                </View>
-              </SpotlightCard>
-
-              <SpotlightCard
-                colors={colors}
-                accentColor={colors.textMuted}
-                ambientCorner
-                borderRadius={20}
-                style={styles.statTileWrap}
-                contentStyle={styles.statTile}
-              >
-                <View style={[styles.statMedallion, { backgroundColor: colors.cardAlt }]}>
-                  <Ionicons name="remove-circle-outline" size={17} color={colors.textSecondary} />
-                </View>
-                <View>
-                  <Text style={[styles.statValue, { color: colors.text }]}>
-                    {attempt.skippedCount}
-                  </Text>
-                  <Text style={[styles.statLabel, { color: colors.textMuted }]}>Bỏ qua</Text>
-                </View>
-              </SpotlightCard>
-
-              <SpotlightCard
-                colors={colors}
-                accentColor={colors.primary}
-                ambientCorner
-                borderRadius={20}
-                style={styles.statTileWrap}
-                contentStyle={styles.statTile}
-              >
-                <View style={[styles.statMedallion, { backgroundColor: colors.primarySoft }]}>
-                  <Ionicons name="time-outline" size={17} color={colors.primary} />
-                </View>
-                <View>
-                  <Text style={[styles.statValue, { color: colors.text }]}>
-                    {formatDuration(attempt.durationSeconds)}
-                  </Text>
-                  <Text style={[styles.statLabel, { color: colors.textMuted }]}>Thời gian</Text>
-                </View>
-              </SpotlightCard>
+                <Ionicons name="refresh" size={15} color="#FFFFFF" />
+                <Text style={{ fontSize: 13, fontWeight: '600', color: '#FFFFFF' }}>
+                  Làm lại toàn bộ
+                </Text>
+              </HoverPillButton>
             </View>
-          </View>
+          </SpotlightCard>
         </FadeInSlide>
 
         {/* Top 3 Slowest Questions Time-Sink Insight */}
@@ -747,6 +719,23 @@ export function ResultScreen({
                 </Text>
               </HoverPillButton>
             </View>
+
+            {coachLoading && !coachText ? (
+              <View
+                style={{
+                  backgroundColor: colors.cardAlt,
+                  borderRadius: 14,
+                  padding: 14,
+                  gap: 9,
+                  overflow: 'hidden',
+                }}
+              >
+                <ShimmerSweep active tint={colors.isDark ? 'rgba(255,255,255,0.10)' : 'rgba(255,255,255,0.65)'} />
+                <View style={{ height: 11, width: '68%', borderRadius: 6, backgroundColor: colors.separator }} />
+                <View style={{ height: 11, width: '92%', borderRadius: 6, backgroundColor: colors.separator }} />
+                <View style={{ height: 11, width: '54%', borderRadius: 6, backgroundColor: colors.separator }} />
+              </View>
+            ) : null}
 
             {coachText ? (
               <View
@@ -914,16 +903,12 @@ export function ResultScreen({
                     )}
                   </View>
 
-                  {/* Question Stem */}
-                  <MathText
+                  {/* Question Stem (with formatted accounting / markdown tables) */}
+                  <RichQuestionContent
                     text={q.content}
                     colors={colors}
-                    style={{
-                      fontSize: 15,
-                      fontWeight: '600',
-                      lineHeight: 22,
-                      color: colors.text,
-                    }}
+                    fontSize={14.5}
+                    compact
                   />
 
                   {/* Clean Side-by-Side Answer Comparison */}
@@ -1061,11 +1046,11 @@ export function ResultScreen({
 const styles = StyleSheet.create({
   root: { flex: 1 },
   container: {
-    maxWidth: 1120,
+    maxWidth: 920,
     width: '100%',
     alignSelf: 'center',
     paddingTop: 16,
-    gap: 22,
+    gap: 18,
   },
   topNav: {
     flexDirection: 'row',
@@ -1126,36 +1111,30 @@ const styles = StyleSheet.create({
     height: 38,
   },
 
-  // Right 2x2 Stats Bento
-  statsBentoGrid: {
+  // Unified 4-Stat Apple Fitness Strip
+  unifiedStatStrip: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 12,
-  },
-  statTileWrap: {
-    width: '48%',
-    flexGrow: 1,
-  },
-  statTile: {
-    padding: 16,
-    gap: 12,
-    minHeight: 112,
-    justifyContent: 'space-between',
-  },
-  statMedallion: {
-    width: 34,
-    height: 34,
-    borderRadius: 11,
     alignItems: 'center',
-    justifyContent: 'center',
+    borderRadius: 16,
+    paddingVertical: 12,
+    paddingHorizontal: 8,
+  },
+  unifiedStatItem: {
+    flex: 1,
+    alignItems: 'center',
+    gap: 2,
+  },
+  unifiedStatDiv: {
+    width: StyleSheet.hairlineWidth,
+    height: 28,
   },
   statValue: {
-    fontSize: 22,
+    fontSize: 19,
     fontWeight: '700',
-    letterSpacing: -0.5,
+    letterSpacing: -0.4,
     fontVariant: ['tabular-nums'],
   },
-  statLabel: { fontSize: 12, fontWeight: '500', marginTop: 1 },
+  statLabel: { fontSize: 11.5, fontWeight: '500' },
 
   // Review Section
   reviewHeaderRow: {

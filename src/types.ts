@@ -123,6 +123,7 @@ export interface AppSettings {
   autoNextSeconds: 1 | 2 | 3;
   hapticsEnabled: boolean;
   soundEnabled?: boolean;
+  reduceMotion?: boolean;
   autoNextDefault: boolean;
   displayName: string;
   roleLabel: string;
@@ -143,6 +144,7 @@ export interface ExamSession {
   mode: 'practice' | 'exam';
   questions: Question[];
   isCustomMix?: boolean;
+  isPreviewStudy?: boolean;
 }
 
 export interface ExamDraft {

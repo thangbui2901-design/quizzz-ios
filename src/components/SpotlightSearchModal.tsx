@@ -50,6 +50,7 @@ export interface SpotlightSearchModalProps {
   onNavigateTab: (tab: MainTab) => void;
   onOpenSettings: () => void;
   onOpenScanQR: () => void;
+  onOpenQuickImport?: () => void;
   onToggleDarkLight: () => void;
   onReplayWelcome: () => void;
 }
@@ -277,15 +278,13 @@ function StaggerResultRow({
         style={({ pressed }) => [
           styles.resultRow,
           {
-            borderWidth: 1,
-            borderColor: selected ? selectedBorder : 'transparent',
             backgroundColor: selected ? selectedBg : 'transparent',
           },
           pressed && { opacity: 0.85, transform: [{ scale: 0.99 }] },
           Platform.OS === 'web'
             ? ({
                 cursor: 'pointer',
-                transition: 'background-color 150ms ease, border-color 150ms ease',
+                transition: 'background-color 150ms ease',
               } as unknown as ViewStyle)
             : undefined,
         ]}
@@ -308,8 +307,6 @@ function StaggerResultRow({
                   item.accent,
                   selected ? (colors.isDark ? 0.24 : 0.18) : colors.isDark ? 0.12 : 0.1
                 ),
-                borderWidth: 1,
-                borderColor: selected ? hexToRgba(item.accent, 0.36) : 'transparent',
                 transform: [{ scale: iconScale }],
               },
             ]}
@@ -389,6 +386,7 @@ export function SpotlightSearchModal({
   onNavigateTab,
   onOpenSettings,
   onOpenScanQR,
+  onOpenQuickImport,
   onToggleDarkLight,
   onReplayWelcome,
 }: SpotlightSearchModalProps) {
@@ -542,16 +540,35 @@ export function SpotlightSearchModal({
     }).start();
   }, [query]);
 
-  // Quick Commands (matching macOS Spotlight Command Launcher layout)
+  // Quick Commands (matching macOS/iPadOS Spotlight Command Launcher layout)
   const quickActions = useMemo<SpotlightItem[]>(
     () => [
+      ...(onOpenQuickImport
+        ? [
+            {
+              kind: 'action' as const,
+              group: 'actions' as const,
+              id: 'act-quick-import',
+              title: 'Import đề nhanh (Word / Excel / PDF / Text)',
+              description: 'Mở Smart Import 2.0 để dán đề, kéo thả file hoặc quét ảnh OCR ngay lập tức.',
+              accent: colors.primary,
+              icon: 'cloud-upload-outline' as keyof typeof Ionicons.glyphMap,
+              keywords: 'import nhap de word docx excel csv pdf ocr tai file',
+              keys: ['Import'],
+              run: () => {
+                finishClose();
+                setTimeout(onOpenQuickImport, 150);
+              },
+            },
+          ]
+        : []),
       {
         kind: 'action',
         group: 'actions',
         id: 'act-home',
         title: 'Về Trang chủ (Tổng quan)',
         description: 'Quay về bảng điều khiển chính và danh sách môn học.',
-        accent: '#38BDF8',
+        accent: '#007AFF',
         icon: 'home-outline',
         keywords: 'trang chu home tong quan dashboard',
         keys: ['⌘', '1'],
@@ -598,10 +615,10 @@ export function SpotlightSearchModal({
         group: 'actions',
         id: 'act-history',
         title: 'Lịch sử & Thống kê',
-        description: 'Xem biểu đồ độ chính xác và các lượt làm bài gần đây.',
+        description: 'Xem biểu đồ độ chính xác, chuỗi ngày học Heatmap và các lượt làm bài gần đây.',
         accent: colors.success,
         icon: 'stats-chart-outline',
-        keywords: 'lich su thong ke diem history analytics',
+        keywords: 'lich su thong ke diem history analytics heatmap',
         keys: ['⌘', '4'],
         run: () => {
           finishClose();
@@ -613,10 +630,10 @@ export function SpotlightSearchModal({
         group: 'actions',
         id: 'act-settings',
         title: 'Cài đặt & Giao diện',
-        description: 'Chuyển đổi OLED Obsidian & Lavender Light, cỡ chữ đề thi và sao lưu JSON.',
-        accent: '#A855F7',
+        description: 'Đổi Apple Light / Apple Dark / Kem Sáng, cỡ chữ đề thi, AI và sao lưu dữ liệu.',
+        accent: '#5856D6',
         icon: 'settings-outline',
-        keywords: 'cai dat settings theme mau sac backup sao luu',
+        keywords: 'cai dat settings theme mau sac backup sao luu ai',
         keys: ['⌘', ','],
         run: () => {
           finishClose();
@@ -627,11 +644,11 @@ export function SpotlightSearchModal({
         kind: 'action',
         group: 'actions',
         id: 'act-theme-toggle',
-        title: colors.isDark ? 'Chuyển sang Lavender Light' : 'Chuyển sang OLED Obsidian',
-        description: 'Đổi nhanh giữa hai chủ đề chính OLED Obsidian và Lavender Light.',
-        accent: colors.isDark ? '#F59E0B' : '#6366F1',
+        title: colors.isDark ? 'Chuyển sang Apple Light' : 'Chuyển sang Apple Dark',
+        description: 'Đổi nhanh giữa chế độ sáng Apple Light và chế độ tối Apple Dark.',
+        accent: colors.isDark ? '#FF9500' : '#007AFF',
         icon: colors.isDark ? 'sunny-outline' : 'moon-outline',
-        keywords: 'sang toi dark light mode giao dien theme',
+        keywords: 'sang toi dark light mode giao dien theme apple',
         keys: ['⌘', 'D'],
         run: () => {
           onToggleDarkLight();
@@ -1688,7 +1705,6 @@ const styles = StyleSheet.create({
     width: 62,
     height: 62,
     borderRadius: 18,
-    borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },

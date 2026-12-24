@@ -12,6 +12,12 @@ const DAY_MS = 86_400_000;
  */
 export const SRS_INTERVAL_DAYS = [0, 1, 3, 7, 21] as const;
 
+export function getSrsBoxLabel(box: number): string {
+  const clamped = Math.max(0, Math.min(4, Math.floor(box || 0)));
+  const labels = ['Mới học · Hộp 0', 'Ôn sau 1 ngày', 'Ôn sau 3 ngày', 'Ôn sau 7 ngày', 'Đã thuộc vững'];
+  return labels[clamped];
+}
+
 export function applySpacedRepetitionResult(
   q: Question,
   isRight: boolean,

@@ -1,5 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Subject, Quiz, QuizAttempt, BackupData, AppSettings, ExamDraft } from '../types';
+import { PRELOADED_BOOKS } from '../data/preloadedBooks';
 
 const KEYS = {
   SUBJECTS: '@quiznote/subjects',
@@ -7,6 +8,7 @@ const KEYS = {
   ATTEMPTS: '@quiznote/attempts',
   SETTINGS: '@quiznote/settings',
   EXAM_DRAFT: '@quiznote/exam_draft',
+  SEEDED_BOOKS: '@quiznote/seeded_books',
 };
 
 export const DEFAULT_SETTINGS: AppSettings = {
@@ -18,6 +20,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   autoNextSeconds: 2,
   hapticsEnabled: true,
   soundEnabled: true,
+  reduceMotion: false,
   autoNextDefault: true,
   displayName: 'Học viên Quizzz',
   roleLabel: 'Sinh viên',
@@ -52,12 +55,47 @@ export const storageService = {
     attempts: QuizAttempt[];
     settings: AppSettings;
   }> {
-    const [subjects, quizzes, attempts, settings] = await Promise.all([
+    const [subjectsRaw, quizzesRaw, attempts, settings, seededBookIds] = await Promise.all([
       readJson<Subject[]>(KEYS.SUBJECTS, []),
       readJson<Quiz[]>(KEYS.QUIZZES, []),
       readJson<QuizAttempt[]>(KEYS.ATTEMPTS, []),
       readJson<AppSettings>(KEYS.SETTINGS, DEFAULT_SETTINGS),
+      readJson<string[]>(KEYS.SEEDED_BOOKS, []),
     ]);
+
+    let subjects = subjectsRaw;
+    let quizzes = quizzesRaw;
+
+    const pendingBooks = PRELOADED_BOOKS.filter(b => !seededBookIds.includes(b.seedId));
+    if (pendingBooks.length > 0) {
+      let subjectsChanged = false;
+      let quizzesChanged = false;
+      const nextSubjects = [...subjects];
+      const nextQuizzes = [...quizzes];
+      const nextSeededIds = [...seededBookIds];
+
+      for (const book of pendingBooks) {
+        if (!nextSubjects.some(s => s.id === book.subject.id)) {
+          nextSubjects.unshift(book.subject);
+          subjectsChanged = true;
+        }
+        for (const qz of book.quizzes) {
+          if (!nextQuizzes.some(q => q.id === qz.id)) {
+            nextQuizzes.unshift(qz);
+            quizzesChanged = true;
+          }
+        }
+        nextSeededIds.push(book.seedId);
+      }
+
+      subjects = nextSubjects;
+      quizzes = nextQuizzes;
+
+      const writes: Promise<void>[] = [writeJson(KEYS.SEEDED_BOOKS, nextSeededIds)];
+      if (subjectsChanged) writes.push(writeJson(KEYS.SUBJECTS, subjects));
+      if (quizzesChanged) writes.push(writeJson(KEYS.QUIZZES, quizzes));
+      await Promise.all(writes);
+    }
 
     const mergedSettings: AppSettings = { ...DEFAULT_SETTINGS, ...settings };
     if (mergedSettings.displayName === 'Học viên QuizNote') {

@@ -15,12 +15,14 @@ import {
   Firestore,
   collection,
   doc,
+  getDoc,
   getDocs,
   writeBatch,
   setDoc,
 } from 'firebase/firestore';
 import { Subject, Quiz, QuizAttempt } from '../types';
 import { storageService } from '../storage/storage';
+import { generateId } from '../utils/parser';
 
 const FIREBASE_CONFIG_KEY = '@quiznote/firebase_config';
 const FIREBASE_APP_NAME = 'quizzz-cloud-sync';
@@ -347,6 +349,124 @@ export const firebaseSyncService = {
       quizzesCount: mergedQuizzes.length,
       attemptsCount: mergedAttempts.length,
       syncedAt,
+    };
+  },
+
+  /**
+   * Publishes a full-length quiz (up to 500 questions) to `shared_quizzes/{shareCode}`
+   * so friends can import long exam banks via a short cloud link or 10-char code.
+   */
+  async publishSharedQuiz(
+    quiz: Quiz,
+    subject?: Subject
+  ): Promise<{ code: string; url: string }> {
+    const ctx = await this.ensureInitialized();
+    if (!ctx) {
+      throw new Error('Chưa cấu hình Firebase. Vào Cài đặt → Đồng bộ Đám mây để kết nối Firebase.');
+    }
+    const user = ctx.auth.currentUser;
+    if (!user) {
+      throw new Error('Hãy đăng nhập tài khoản Firebase (trong Cài đặt) để tạo Link Cloud chia sẻ.');
+    }
+
+    const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+    let code = '';
+    for (let i = 0; i < 10; i++) {
+      code += alphabet[Math.floor(Math.random() * alphabet.length)];
+    }
+
+    const payload = stripUndefined({
+      code,
+      ownerUid: user.uid,
+      subjectName: (subject?.name || 'Môn học chia sẻ').slice(0, 200),
+      subjectIcon: (subject?.icon || 'book-outline').slice(0, 60),
+      subjectColor: (subject?.color || '#5B5AF7').slice(0, 32),
+      title: quiz.title.slice(0, 300),
+      description: (quiz.description || '').slice(0, 2000),
+      timeLimitMinutes: quiz.timeLimitMinutes || 45,
+      questions: quiz.questions.slice(0, 500).map(q => ({
+        id: q.id,
+        type: q.type || 'multiple_choice',
+        content: q.content,
+        options: q.options || [],
+        correctOptionId: q.correctOptionId ?? null,
+        blankAnswers: q.blankAnswers,
+        matchingPairs: q.matchingPairs,
+        explanation: q.explanation,
+        tags: q.tags,
+      })),
+      createdAt: Date.now(),
+    });
+
+    await setDoc(doc(ctx.db, 'shared_quizzes', code), payload);
+
+    const origin =
+      Platform.OS === 'web' && typeof window !== 'undefined' && window.location?.origin
+        ? window.location.origin
+        : 'https://quizzz.app';
+    return {
+      code,
+      url: `${origin}/?share=${code}`,
+    };
+  },
+
+  /**
+   * Fetches a cloud-shared quiz by its share code (or full URL containing `?share=CODE`).
+   */
+  async fetchSharedQuiz(rawCodeOrUrl: string): Promise<{
+    quiz: Quiz;
+    suggestedSubjectName: string;
+    suggestedSubjectIcon: string;
+    suggestedSubjectColor: string;
+  }> {
+    const ctx = await this.ensureInitialized();
+    if (!ctx) {
+      throw new Error('Cần cấu hình Firebase (trong Cài đặt) để mở mã Cloud Share.');
+    }
+
+    const trimmed = rawCodeOrUrl.trim();
+    const urlMatch = trimmed.match(/[?&]share=([A-Za-z0-9_-]{8,32})/);
+    const code = (urlMatch ? urlMatch[1] : trimmed.replace(/^QUIZZZ-CLOUD:/i, '')).trim().toUpperCase();
+
+    if (!/^[A-Z0-9_-]{8,32}$/.test(code)) {
+      throw new Error('Mã Cloud Share không hợp lệ (cần mã 10 ký tự hoặc link ?share=...).');
+    }
+
+    const snap = await getDoc(doc(ctx.db, 'shared_quizzes', code));
+    if (!snap.exists()) {
+      throw new Error(`Không tìm thấy bộ đề Cloud với mã "${code}".`);
+    }
+
+    const data = snap.data() as {
+      title: string;
+      description?: string;
+      timeLimitMinutes?: number;
+      subjectName?: string;
+      subjectIcon?: string;
+      subjectColor?: string;
+      questions?: Quiz['questions'];
+    };
+
+    const now = Date.now();
+    const importedQuiz: Quiz = {
+      id: generateId(),
+      subjectId: '',
+      title: data.title || 'Bộ đề chia sẻ từ Cloud',
+      description: data.description || '',
+      timeLimitMinutes: data.timeLimitMinutes || 45,
+      defaultMode: 'practice',
+      shuffleQuestions: false,
+      shuffleOptions: false,
+      questions: Array.isArray(data.questions) ? data.questions : [],
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    return {
+      quiz: importedQuiz,
+      suggestedSubjectName: data.subjectName || 'Môn học chia sẻ',
+      suggestedSubjectIcon: data.subjectIcon || 'book-outline',
+      suggestedSubjectColor: data.subjectColor || '#5B5AF7',
     };
   },
 };

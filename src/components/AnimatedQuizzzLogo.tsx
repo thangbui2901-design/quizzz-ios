@@ -1,6 +1,30 @@
 import React, { useEffect, useRef } from 'react';
-import { View, Animated, Easing, StyleSheet } from 'react-native';
-import Svg, { Defs, LinearGradient, Stop, Rect, Circle, Path } from 'react-native-svg';
+import {
+  View,
+  Animated,
+  Easing,
+  Platform,
+  StyleSheet,
+  ViewStyle,
+} from 'react-native';
+import {
+  LOGO_COLORS,
+  LogoCanvasLayer,
+  LogoBlobsLayer,
+  LogoPaperSheetLayer,
+  LogoCheckCircleLayer,
+  LogoCheckMarkLayer,
+  LogoRow1LineLayer,
+  LogoRow2Layer,
+  LogoRow3Layer,
+  LogoSparkTopLayer,
+  LogoSparkBottomLayer,
+  LogoEspressoBadgeLayer,
+  LogoWordLetterLayer,
+  LogoSmileSwooshLayer,
+  LogoLetterIndex,
+} from './QuizzzLogoArtwork';
+import { getGlobalReduceMotion } from './AnimatedPrimitives';
 import { haptics } from '../utils/haptics';
 
 interface AnimatedQuizzzLogoProps {
@@ -8,36 +32,58 @@ interface AnimatedQuizzzLogoProps {
   onAssemblyComplete?: () => void;
 }
 
+const LETTER_INDICES: LogoLetterIndex[] = [0, 1, 2, 3, 4, 5];
+
 /**
- * 100% GPU-native (`useNativeDriver: true`) part-by-part animated Quizzz logo
- * matching the Warm Cream + Royal Purple + Golden-Amber brand mark at 60/120fps:
- * 1. Warm cream squircle + peach/lilac waves bloom smoothly
- * 2. Dimensional purple Q ring + deep-indigo crescent settle into place
- * 3. Rounded Q pill tail + golden-amber checkmark snap crisply inside
- * 4. Twin amber spark droplets flick outward + subtle satin light sweep glides across
+ * 100% GPU-native (`useNativeDriver: true`) 8-Layer Deconstructed Quizzz Logo Animation:
+ * 1. Warm cream squircle & organic honey blobs bloom gently
+ * 2. Tilted exam paper sheet glides up & rotates crisply into its -13° tilt
+ * 3. Golden amber badge bounces in -> White checkmark snaps inside -> Answer line 1 slides out
+ * 4. Answer rows 2 & 3 cascade smoothly down the sheet
+ * 5. Twin golden spark droplets flick energetically outward at top-right
+ * 6. Bubbly espresso sticker badge springs cleanly up from the bottom
+ * 7. Each chunky cream letter Q-u-i-z-z-z pops up in a playful wave + golden smile swoosh sweeps across
+ * 8. Diagonal satin glass light sweep finishes the assembly before flying to the top-left corner
  */
 export const AnimatedQuizzzLogo = React.memo(function AnimatedQuizzzLogo({
-  size = 136,
+  size = 164,
   onAssemblyComplete,
 }: AnimatedQuizzzLogoProps) {
-  const radius = Math.round(size * 0.27);
+  const radius = Math.round(size * 0.25);
+  const reduce = getGlobalReduceMotion();
 
-  const baseScale = useRef(new Animated.Value(0.76)).current;
-  const baseOpacity = useRef(new Animated.Value(0)).current;
-  const qRingAnim = useRef(new Animated.Value(0)).current;
-  const qTailAnim = useRef(new Animated.Value(0)).current;
-  const checkAnim = useRef(new Animated.Value(0)).current;
-  const spark1 = useRef(new Animated.Value(0)).current;
-  const spark2 = useRef(new Animated.Value(0)).current;
+  const baseOpacity = useRef(new Animated.Value(reduce ? 1 : 0)).current;
+  const baseScale = useRef(new Animated.Value(reduce ? 1 : 0.78)).current;
+  const blobsAnim = useRef(new Animated.Value(reduce ? 1 : 0)).current;
+  const paperAnim = useRef(new Animated.Value(reduce ? 1 : 0)).current;
+  const checkCircleAnim = useRef(new Animated.Value(reduce ? 1 : 0)).current;
+  const checkMarkAnim = useRef(new Animated.Value(reduce ? 1 : 0)).current;
+  const row1Anim = useRef(new Animated.Value(reduce ? 1 : 0)).current;
+  const row2Anim = useRef(new Animated.Value(reduce ? 1 : 0)).current;
+  const row3Anim = useRef(new Animated.Value(reduce ? 1 : 0)).current;
+  const spark1Anim = useRef(new Animated.Value(reduce ? 1 : 0)).current;
+  const spark2Anim = useRef(new Animated.Value(reduce ? 1 : 0)).current;
+  const badgeAnim = useRef(new Animated.Value(reduce ? 1 : 0)).current;
+  const letterAnims = useRef(
+    LETTER_INDICES.map(() => new Animated.Value(reduce ? 1 : 0))
+  ).current;
+  const swooshAnim = useRef(new Animated.Value(reduce ? 1 : 0)).current;
+  const ringAnim = useRef(new Animated.Value(0)).current;
   const sheenAnim = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
+    if (reduce) {
+      onAssemblyComplete?.();
+      return;
+    }
+
     const timers: ReturnType<typeof setTimeout>[] = [];
 
     const masterAnim = Animated.parallel([
+      // 1. Squircle base & honey blobs
       Animated.timing(baseOpacity, {
         toValue: 1,
-        duration: 220,
+        duration: 210,
         easing: Easing.out(Easing.cubic),
         useNativeDriver: true,
       }),
@@ -47,58 +93,159 @@ export const AnimatedQuizzzLogo = React.memo(function AnimatedQuizzzLogo({
         bounciness: 7,
         useNativeDriver: true,
       }),
-
       Animated.sequence([
-        Animated.delay(90),
-        Animated.spring(qRingAnim, {
+        Animated.delay(50),
+        Animated.spring(blobsAnim, {
           toValue: 1,
-          speed: 17,
-          bounciness: 6,
+          speed: 14,
+          bounciness: 5,
           useNativeDriver: true,
         }),
       ]),
 
+      // 2. Tilted exam paper sheet glides up into frame
       Animated.sequence([
-        Animated.delay(230),
-        Animated.spring(qTailAnim, {
+        Animated.delay(95),
+        Animated.spring(paperAnim, {
+          toValue: 1,
+          speed: 17,
+          bounciness: 7,
+          useNativeDriver: true,
+        }),
+      ]),
+
+      // 3. Golden check circle + crisp white checkmark + row 1 line
+      Animated.sequence([
+        Animated.delay(240),
+        Animated.spring(checkCircleAnim, {
           toValue: 1,
           speed: 20,
+          bounciness: 12,
+          useNativeDriver: true,
+        }),
+      ]),
+      Animated.sequence([
+        Animated.delay(320),
+        Animated.spring(checkMarkAnim, {
+          toValue: 1,
+          speed: 22,
+          bounciness: 13,
+          useNativeDriver: true,
+        }),
+      ]),
+      Animated.sequence([
+        Animated.delay(285),
+        Animated.timing(row1Anim, {
+          toValue: 1,
+          duration: 220,
+          easing: Easing.out(Easing.cubic),
+          useNativeDriver: true,
+        }),
+      ]),
+
+      // 4. Rows 2 & 3 cascade down the sheet
+      Animated.sequence([
+        Animated.delay(360),
+        Animated.timing(row2Anim, {
+          toValue: 1,
+          duration: 210,
+          easing: Easing.out(Easing.cubic),
+          useNativeDriver: true,
+        }),
+      ]),
+      Animated.sequence([
+        Animated.delay(425),
+        Animated.timing(row3Anim, {
+          toValue: 1,
+          duration: 210,
+          easing: Easing.out(Easing.cubic),
+          useNativeDriver: true,
+        }),
+      ]),
+
+      // 5. Twin golden amber spark droplets pop outward at top-right
+      Animated.sequence([
+        Animated.delay(430),
+        Animated.stagger(60, [
+          Animated.spring(spark1Anim, {
+            toValue: 1,
+            speed: 22,
+            bounciness: 12,
+            useNativeDriver: true,
+          }),
+          Animated.spring(spark2Anim, {
+            toValue: 1,
+            speed: 22,
+            bounciness: 12,
+            useNativeDriver: true,
+          }),
+        ]),
+      ]),
+
+      // 6. Bubbly espresso sticker badge springs cleanly up across bottom
+      Animated.sequence([
+        Animated.delay(470),
+        Animated.spring(badgeAnim, {
+          toValue: 1,
+          speed: 19,
           bounciness: 8,
           useNativeDriver: true,
         }),
       ]),
 
+      // 7. Chunky cream letters Q-u-i-z-z-z bounce up in a playful wave
       Animated.sequence([
-        Animated.delay(310),
-        Animated.spring(checkAnim, {
+        Animated.delay(585),
+        Animated.stagger(
+          36,
+          letterAnims.map(anim =>
+            Animated.spring(anim, {
+              toValue: 1,
+              speed: 22,
+              bounciness: 11,
+              useNativeDriver: true,
+            })
+          )
+        ),
+      ]),
+
+      // Golden smile underline swoosh sweeps left-to-right
+      Animated.sequence([
+        Animated.delay(790),
+        Animated.timing(swooshAnim, {
           toValue: 1,
-          speed: 19,
-          bounciness: 11,
+          duration: 260,
+          easing: Easing.out(Easing.cubic),
           useNativeDriver: true,
         }),
       ]),
 
+      // Expanding golden beacon halo ring when checkmark snaps in
       Animated.sequence([
-        Animated.delay(430),
-        Animated.stagger(65, [
-          Animated.spring(spark1, { toValue: 1, speed: 22, bounciness: 11, useNativeDriver: true }),
-          Animated.spring(spark2, { toValue: 1, speed: 22, bounciness: 11, useNativeDriver: true }),
-        ]),
+        Animated.delay(340),
+        Animated.timing(ringAnim, {
+          toValue: 1,
+          duration: 740,
+          easing: Easing.out(Easing.cubic),
+          useNativeDriver: true,
+        }),
       ]),
 
+      // 8. Glossy diagonal satin light sweep across assembled logo
       Animated.sequence([
-        Animated.delay(640),
+        Animated.delay(940),
         Animated.timing(sheenAnim, {
           toValue: 1,
-          duration: 420,
+          duration: 460,
           easing: Easing.inOut(Easing.cubic),
           useNativeDriver: true,
         }),
       ]),
     ]);
 
-    timers.push(setTimeout(() => haptics.playCorrect(), 410));
-    timers.push(setTimeout(() => onAssemblyComplete?.(), 820));
+    timers.push(setTimeout(() => haptics.playCorrect(), 330));
+    timers.push(setTimeout(() => haptics.playSelect(), 620));
+    timers.push(setTimeout(() => onAssemblyComplete?.(), 1120));
     masterAnim.start();
 
     return () => {
@@ -107,235 +254,451 @@ export const AnimatedQuizzzLogo = React.memo(function AnimatedQuizzzLogo({
     };
   }, []);
 
-  const makeSparkStyle = (anim: Animated.Value, dx: number, dy: number) => ({
-    opacity: anim.interpolate({ inputRange: [0, 0.25, 1], outputRange: [0, 1, 1] }),
-    transform: [
-      { translateX: anim.interpolate({ inputRange: [0, 1], outputRange: [-dx, 0] }) },
-      { translateY: anim.interpolate({ inputRange: [0, 1], outputRange: [-dy, 0] }) },
-      { scale: anim.interpolate({ inputRange: [0, 0.7, 1], outputRange: [0.25, 1.1, 1] }) },
-    ],
-  });
-
   return (
-    <Animated.View
-      style={[
-        styles.outerShadow,
-        {
-          width: size,
-          height: size,
-          borderRadius: radius,
-          opacity: baseOpacity,
-          transform: [{ scale: baseScale }],
-        },
-      ]}
-    >
-      <View
-        style={{
-          width: size,
-          height: size,
-          borderRadius: radius,
-          overflow: 'hidden',
-          backgroundColor: '#FCF8F0',
-          borderWidth: StyleSheet.hairlineWidth,
-          borderColor: 'rgba(72, 27, 140, 0.14)',
-        }}
-      >
-        {/* Base Warm Cream Canvas + Organic Peach & Lilac Waves */}
-        <Svg width={size} height={size} viewBox="0 0 200 200" style={styles.layer}>
-          <Rect x="0" y="0" width="200" height="200" fill="#FCF8F0" />
-          <Path d="M 0 0 L 88 0 C 82 48, 36 44, 0 96 Z" fill="#FDE2BE" />
-          <Path d="M 200 104 C 166 116, 152 152, 114 200 L 200 200 Z" fill="#E5D4F8" />
-        </Svg>
-
-        {/* Dimensional Purple Q Ring + Deep Royal-Indigo Inner Shadow Crescent */}
-        <Animated.View
-          pointerEvents="none"
-          style={[
-            styles.layer,
-            {
-              opacity: qRingAnim.interpolate({ inputRange: [0, 0.25, 1], outputRange: [0, 1, 1] }),
-              transform: [
-                {
-                  scale: qRingAnim.interpolate({
-                    inputRange: [0, 0.72, 1],
-                    outputRange: [0.64, 1.03, 1],
-                  }),
-                },
-                {
-                  rotate: qRingAnim.interpolate({
-                    inputRange: [0, 1],
-                    outputRange: ['-32deg', '0deg'],
-                  }),
-                },
-              ],
-            },
-          ]}
-        >
-          <Svg width={size} height={size} viewBox="0 0 200 200">
-            <Defs>
-              <LinearGradient id="animQRing" x1="15%" y1="5%" x2="85%" y2="95%">
-                <Stop offset="0%" stopColor="#893CE0" />
-                <Stop offset="60%" stopColor="#722BC0" />
-                <Stop offset="100%" stopColor="#581EA2" />
-              </LinearGradient>
-            </Defs>
-            <Circle cx="97" cy="100" r="48" stroke="url(#animQRing)" strokeWidth="26" fill="none" />
-            <Path
-              d="M 94 52 C 58 55, 42 84, 52 119 C 61 146, 94 156, 120 143 C 92 146, 70 130, 68 103 C 66 76, 79 59, 98 54 Z"
-              fill="#481B8C"
-            />
-          </Svg>
-        </Animated.View>
-
-        {/* Chunky Deep-Indigo Pill Tail */}
-        <Animated.View
-          pointerEvents="none"
-          style={[
-            styles.layer,
-            {
-              opacity: qTailAnim.interpolate({ inputRange: [0, 0.25, 1], outputRange: [0, 1, 1] }),
-              transform: [
-                {
-                  translateX: qTailAnim.interpolate({
-                    inputRange: [0, 1],
-                    outputRange: [-size * 0.08, 0],
-                  }),
-                },
-                {
-                  translateY: qTailAnim.interpolate({
-                    inputRange: [0, 1],
-                    outputRange: [-size * 0.07, 0],
-                  }),
-                },
-                {
-                  scale: qTailAnim.interpolate({
-                    inputRange: [0, 0.7, 1],
-                    outputRange: [0.55, 1.05, 1],
-                  }),
-                },
-              ],
-            },
-          ]}
-        >
-          <Svg width={size} height={size} viewBox="0 0 200 200">
-            <Path
-              d="M 118 118 L 143 139"
-              stroke="#481B8C"
-              strokeWidth="26"
-              strokeLinecap="round"
-            />
-          </Svg>
-        </Animated.View>
-
-        {/* Golden-Amber Rounded Checkmark inside Q */}
-        <Animated.View
-          pointerEvents="none"
-          style={[
-            styles.layer,
-            {
-              opacity: checkAnim.interpolate({ inputRange: [0, 0.22, 1], outputRange: [0, 1, 1] }),
-              transform: [
-                {
-                  translateX: checkAnim.interpolate({
-                    inputRange: [0, 1],
-                    outputRange: [-size * 0.05, 0],
-                  }),
-                },
-                {
-                  translateY: checkAnim.interpolate({
-                    inputRange: [0, 1],
-                    outputRange: [size * 0.05, 0],
-                  }),
-                },
-                {
-                  scale: checkAnim.interpolate({
-                    inputRange: [0, 0.68, 1],
-                    outputRange: [0.45, 1.1, 1],
-                  }),
-                },
-              ],
-            },
-          ]}
-        >
-          <Svg width={size} height={size} viewBox="0 0 200 200">
-            <Path
-              d="M 81 101 L 94 114 L 116 90"
-              stroke="#FFAE24"
-              strokeWidth="15.5"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              fill="none"
-            />
-          </Svg>
-        </Animated.View>
-
-        {/* Twin Golden-Amber Spark Droplets */}
-        <Animated.View
-          pointerEvents="none"
-          style={[styles.layer, makeSparkStyle(spark1, size * 0.05, -size * 0.08)]}
-        >
-          <Svg width={size} height={size} viewBox="0 0 200 200">
-            <Path
-              d="M 142 56 L 148 34 C 150 28, 160 30, 158 37 L 149 58 C 147 61, 141 59, 142 56 Z"
-              fill="#FFAE24"
-            />
-          </Svg>
-        </Animated.View>
-
-        <Animated.View
-          pointerEvents="none"
-          style={[styles.layer, makeSparkStyle(spark2, size * 0.08, -size * 0.04)]}
-        >
-          <Svg width={size} height={size} viewBox="0 0 200 200">
-            <Path
-              d="M 156 67 L 173 53 C 178 49, 185 57, 179 62 L 161 73 C 157 75, 153 70, 156 67 Z"
-              fill="#FFAE24"
-            />
-          </Svg>
-        </Animated.View>
-
-        {/* Subtle Satin Light Sheen */}
+    <View style={{ width: size, height: size, alignItems: 'center', justifyContent: 'center' }}>
+      {/* Golden Beacon Ring Ripple */}
+      {!reduce && (
         <Animated.View
           pointerEvents="none"
           style={{
             position: 'absolute',
-            top: -size * 0.25,
-            bottom: -size * 0.25,
-            width: size * 0.34,
-            backgroundColor: 'rgba(255, 255, 255, 0.38)',
-            opacity: sheenAnim.interpolate({
-              inputRange: [0, 0.2, 0.8, 1],
-              outputRange: [0, 0.9, 0.7, 0],
+            width: size,
+            height: size,
+            borderRadius: radius + 6,
+            borderWidth: 2,
+            borderColor: LOGO_COLORS.amber,
+            opacity: ringAnim.interpolate({
+              inputRange: [0, 0.2, 1],
+              outputRange: [0, 0.52, 0],
             }),
             transform: [
               {
-                translateX: sheenAnim.interpolate({
+                scale: ringAnim.interpolate({
                   inputRange: [0, 1],
-                  outputRange: [-size * 0.7, size * 1.45],
+                  outputRange: [0.95, 1.42],
                 }),
               },
-              { rotate: '24deg' },
             ],
           }}
         />
-      </View>
-    </Animated.View>
+      )}
+
+      {/* Main Squircle Container */}
+      <Animated.View
+        style={[
+          {
+            width: size,
+            height: size,
+            borderRadius: radius,
+            backgroundColor: LOGO_COLORS.creamBg,
+            opacity: baseOpacity,
+            transform: [{ scale: baseScale }],
+          },
+          Platform.OS === 'web'
+            ? ({
+                boxShadow:
+                  '0 24px 56px -12px rgba(74, 37, 17, 0.34), 0 8px 24px -6px rgba(255, 179, 26, 0.24)',
+              } as unknown as ViewStyle)
+            : styles.heroShadow,
+        ]}
+      >
+        <View
+          style={{
+            width: size,
+            height: size,
+            borderRadius: radius,
+            overflow: 'hidden',
+            backgroundColor: LOGO_COLORS.creamBg,
+          }}
+        >
+          {/* Layer 0: Warm Cream Canvas */}
+          <View style={styles.layer} pointerEvents="none">
+            <LogoCanvasLayer size={size} />
+          </View>
+
+          {/* Layer 1: Organic Honey Blobs */}
+          <Animated.View
+            pointerEvents="none"
+            style={[
+              styles.layer,
+              {
+                opacity: blobsAnim,
+                transform: [
+                  {
+                    scale: blobsAnim.interpolate({
+                      inputRange: [0, 1],
+                      outputRange: [0.68, 1],
+                    }),
+                  },
+                ],
+              },
+            ]}
+          >
+            <LogoBlobsLayer size={size} />
+          </Animated.View>
+
+          {/* Layer 2: Tilted Exam Paper Sheet */}
+          <Animated.View
+            pointerEvents="none"
+            style={[
+              styles.layer,
+              {
+                opacity: paperAnim.interpolate({
+                  inputRange: [0, 0.22, 1],
+                  outputRange: [0, 1, 1],
+                }),
+                transform: [
+                  {
+                    translateY: paperAnim.interpolate({
+                      inputRange: [0, 1],
+                      outputRange: [size * 0.2, 0],
+                    }),
+                  },
+                  {
+                    rotate: paperAnim.interpolate({
+                      inputRange: [0, 1],
+                      outputRange: ['10deg', '0deg'],
+                    }),
+                  },
+                  {
+                    scale: paperAnim.interpolate({
+                      inputRange: [0, 1],
+                      outputRange: [0.84, 1],
+                    }),
+                  },
+                ],
+              },
+            ]}
+          >
+            <LogoPaperSheetLayer size={size} />
+          </Animated.View>
+
+          {/* Layer 3a: Golden Amber Check Circle */}
+          <Animated.View
+            pointerEvents="none"
+            style={[
+              styles.layer,
+              {
+                opacity: checkCircleAnim.interpolate({
+                  inputRange: [0, 0.2, 1],
+                  outputRange: [0, 1, 1],
+                }),
+                transform: [
+                  {
+                    scale: checkCircleAnim.interpolate({
+                      inputRange: [0, 0.65, 1],
+                      outputRange: [0.35, 1.08, 1],
+                    }),
+                  },
+                ],
+              },
+            ]}
+          >
+            <LogoCheckCircleLayer size={size} />
+          </Animated.View>
+
+          {/* Layer 3b: Crisp White Checkmark Snapping Inside */}
+          <Animated.View
+            pointerEvents="none"
+            style={[
+              styles.layer,
+              {
+                opacity: checkMarkAnim.interpolate({
+                  inputRange: [0, 0.22, 1],
+                  outputRange: [0, 1, 1],
+                }),
+                transform: [
+                  {
+                    scale: checkMarkAnim.interpolate({
+                      inputRange: [0, 0.68, 1],
+                      outputRange: [0.3, 1.12, 1],
+                    }),
+                  },
+                  {
+                    rotate: checkMarkAnim.interpolate({
+                      inputRange: [0, 1],
+                      outputRange: ['-18deg', '0deg'],
+                    }),
+                  },
+                ],
+              },
+            ]}
+          >
+            <LogoCheckMarkLayer size={size} />
+          </Animated.View>
+
+          {/* Layer 3c: Row 1 Answer Line */}
+          <Animated.View
+            pointerEvents="none"
+            style={[
+              styles.layer,
+              {
+                opacity: row1Anim,
+                transform: [
+                  {
+                    translateX: row1Anim.interpolate({
+                      inputRange: [0, 1],
+                      outputRange: [-size * 0.08, 0],
+                    }),
+                  },
+                ],
+              },
+            ]}
+          >
+            <LogoRow1LineLayer size={size} />
+          </Animated.View>
+
+          {/* Layer 4a: Row 2 Circle + Line */}
+          <Animated.View
+            pointerEvents="none"
+            style={[
+              styles.layer,
+              {
+                opacity: row2Anim,
+                transform: [
+                  {
+                    translateX: row2Anim.interpolate({
+                      inputRange: [0, 1],
+                      outputRange: [-size * 0.07, 0],
+                    }),
+                  },
+                ],
+              },
+            ]}
+          >
+            <LogoRow2Layer size={size} />
+          </Animated.View>
+
+          {/* Layer 4b: Row 3 Circle + Line */}
+          <Animated.View
+            pointerEvents="none"
+            style={[
+              styles.layer,
+              {
+                opacity: row3Anim,
+                transform: [
+                  {
+                    translateX: row3Anim.interpolate({
+                      inputRange: [0, 1],
+                      outputRange: [-size * 0.07, 0],
+                    }),
+                  },
+                ],
+              },
+            ]}
+          >
+            <LogoRow3Layer size={size} />
+          </Animated.View>
+
+          {/* Layer 5: Twin Golden Spark Droplets */}
+          <Animated.View
+            pointerEvents="none"
+            style={[
+              styles.layer,
+              {
+                opacity: spark1Anim.interpolate({
+                  inputRange: [0, 0.2, 1],
+                  outputRange: [0, 1, 1],
+                }),
+                transform: [
+                  {
+                    translateX: spark1Anim.interpolate({
+                      inputRange: [0, 1],
+                      outputRange: [-size * 0.07, 0],
+                    }),
+                  },
+                  {
+                    translateY: spark1Anim.interpolate({
+                      inputRange: [0, 1],
+                      outputRange: [size * 0.08, 0],
+                    }),
+                  },
+                  {
+                    scale: spark1Anim.interpolate({
+                      inputRange: [0, 0.7, 1],
+                      outputRange: [0.35, 1.1, 1],
+                    }),
+                  },
+                ],
+              },
+            ]}
+          >
+            <LogoSparkTopLayer size={size} />
+          </Animated.View>
+
+          <Animated.View
+            pointerEvents="none"
+            style={[
+              styles.layer,
+              {
+                opacity: spark2Anim.interpolate({
+                  inputRange: [0, 0.2, 1],
+                  outputRange: [0, 1, 1],
+                }),
+                transform: [
+                  {
+                    translateX: spark2Anim.interpolate({
+                      inputRange: [0, 1],
+                      outputRange: [-size * 0.09, 0],
+                    }),
+                  },
+                  {
+                    translateY: spark2Anim.interpolate({
+                      inputRange: [0, 1],
+                      outputRange: [size * 0.04, 0],
+                    }),
+                  },
+                  {
+                    scale: spark2Anim.interpolate({
+                      inputRange: [0, 0.7, 1],
+                      outputRange: [0.35, 1.1, 1],
+                    }),
+                  },
+                ],
+              },
+            ]}
+          >
+            <LogoSparkBottomLayer size={size} />
+          </Animated.View>
+
+          {/* Layer 6: Bubbly Espresso Cloud-Pill Sticker */}
+          <Animated.View
+            pointerEvents="none"
+            style={[
+              styles.layer,
+              {
+                opacity: badgeAnim.interpolate({
+                  inputRange: [0, 0.22, 1],
+                  outputRange: [0, 1, 1],
+                }),
+                transform: [
+                  {
+                    translateY: badgeAnim.interpolate({
+                      inputRange: [0, 1],
+                      outputRange: [size * 0.2, 0],
+                    }),
+                  },
+                  {
+                    scale: badgeAnim.interpolate({
+                      inputRange: [0, 0.72, 1],
+                      outputRange: [0.82, 1.03, 1],
+                    }),
+                  },
+                ],
+              },
+            ]}
+          >
+            <LogoEspressoBadgeLayer size={size} />
+          </Animated.View>
+
+          {/* Layer 7: Individual Chunky Cream Letters "Q-u-i-z-z-z" Popping in a Wave */}
+          {LETTER_INDICES.map(idx => {
+            const anim = letterAnims[idx];
+            return (
+              <Animated.View
+                key={`letter-${idx}`}
+                pointerEvents="none"
+                style={[
+                  styles.layer,
+                  {
+                    opacity: anim.interpolate({
+                      inputRange: [0, 0.25, 1],
+                      outputRange: [0, 1, 1],
+                    }),
+                    transform: [
+                      {
+                        translateY: anim.interpolate({
+                          inputRange: [0, 1],
+                          outputRange: [size * 0.085, 0],
+                        }),
+                      },
+                      {
+                        scale: anim.interpolate({
+                          inputRange: [0, 0.7, 1],
+                          outputRange: [0.75, 1.05, 1],
+                        }),
+                      },
+                    ],
+                  },
+                ]}
+              >
+                <LogoWordLetterLayer size={size} index={idx} />
+              </Animated.View>
+            );
+          })}
+
+          {/* Layer 7b: Tapered Golden Smile Underline Swoosh */}
+          <Animated.View
+            pointerEvents="none"
+            style={[
+              styles.layer,
+              {
+                opacity: swooshAnim,
+                transform: [
+                  {
+                    translateX: swooshAnim.interpolate({
+                      inputRange: [0, 1],
+                      outputRange: [-size * 0.14, 0],
+                    }),
+                  },
+                  {
+                    scaleX: swooshAnim.interpolate({
+                      inputRange: [0, 1],
+                      outputRange: [0.25, 1],
+                    }),
+                  },
+                ],
+              },
+            ]}
+          >
+            <LogoSmileSwooshLayer size={size} />
+          </Animated.View>
+
+          {/* Layer 8: Satin Diagonal Light Sweep */}
+          {!reduce && (
+            <Animated.View
+              pointerEvents="none"
+              style={{
+                position: 'absolute',
+                top: -size * 0.25,
+                bottom: -size * 0.25,
+                width: size * 0.34,
+                backgroundColor: 'rgba(255, 255, 255, 0.42)',
+                opacity: sheenAnim.interpolate({
+                  inputRange: [0, 0.18, 0.82, 1],
+                  outputRange: [0, 0.9, 0.9, 0],
+                }),
+                transform: [
+                  {
+                    translateX: sheenAnim.interpolate({
+                      inputRange: [0, 1],
+                      outputRange: [-size * 0.65, size * 1.45],
+                    }),
+                  },
+                  { rotate: '22deg' },
+                ],
+              }}
+            />
+          )}
+        </View>
+      </Animated.View>
+    </View>
   );
 });
 
 const styles = StyleSheet.create({
-  outerShadow: {
-    shadowColor: '#481B8C',
-    shadowOffset: { width: 0, height: 18 },
-    shadowOpacity: 0.22,
-    shadowRadius: 30,
-    elevation: 10,
-  },
   layer: {
     position: 'absolute',
     top: 0,
     left: 0,
     right: 0,
     bottom: 0,
+  },
+  heroShadow: {
+    shadowColor: '#4A2511',
+    shadowOffset: { width: 0, height: 18 },
+    shadowOpacity: 0.32,
+    shadowRadius: 30,
+    elevation: 14,
   },
 });

@@ -6,6 +6,7 @@ import {
   Modal,
   ScrollView,
   Share,
+  ActivityIndicator,
   Platform,
   StyleSheet,
   ViewStyle,
@@ -17,7 +18,10 @@ import Ionicons from './AppIcon';
 import { Subject, Quiz } from '../types';
 import { AppColors, MODAL_SUPPORTED_ORIENTATIONS, TYPO, hexToRgba, softShadow } from '../theme/theme';
 import { buildQuizShareUri, DecodedSharedQuiz } from '../utils/shareCodec';
+import { firebaseSyncService } from '../services/firebaseSync';
+import { exportQuizToPrintablePdf } from '../utils/pdfExporter';
 import { HoverPillButton } from './LuxuryPrimitives';
+import { SlidingSegmentedControl, SpringModalCard } from './AnimatedPrimitives';
 import { haptics } from '../utils/haptics';
 
 interface ShareQuizQRModalProps {
@@ -37,8 +41,23 @@ export function ShareQuizQRModal({
   onClose,
   showToast,
 }: ShareQuizQRModalProps) {
+  const [shareTab, setShareTab] = useState<'cloud' | 'pdf' | 'qr'>('cloud');
   const [chunkIndex, setChunkIndex] = useState(0);
   const [copied, setCopied] = useState(false);
+  const [cloudPublishing, setCloudPublishing] = useState(false);
+  const [cloudResult, setCloudResult] = useState<{ code: string; url: string } | null>(null);
+  const [pdfIncludeAnswers, setPdfIncludeAnswers] = useState(false);
+  const [pdfIncludeExplanations, setPdfIncludeExplanations] = useState(true);
+  const [pdfExporting, setPdfExporting] = useState(false);
+
+  useEffect(() => {
+    if (visible) {
+      setCloudResult(null);
+      setCopied(false);
+      // Default to Cloud Link for long quizzes, QR for tiny ones
+      setShareTab(quiz && quiz.questions.length > 25 ? 'cloud' : 'qr');
+    }
+  }, [visible, quiz?.id]);
 
   const chunkSize = 35;
   const totalChunks =
@@ -87,10 +106,58 @@ export function ShareQuizQRModal({
     try {
       await Share.share({
         title: quiz.title,
-        message: shareString,
+        message: cloudResult ? `${quiz.title}\nMã Quizzz Cloud: ${cloudResult.code}\n${cloudResult.url}` : shareString,
       });
     } catch {
       handleCopy();
+    }
+  };
+
+  const handlePublishCloudLink = async () => {
+    if (cloudPublishing) return;
+    setCloudPublishing(true);
+    try {
+      const res = await firebaseSyncService.publishSharedQuiz(quiz, subject);
+      setCloudResult(res);
+      haptics.playCorrect();
+      showToast(`Đã tạo Link Cloud chia sẻ cả ${quiz.questions.length} câu!`);
+    } catch (err: unknown) {
+      haptics.playWrong();
+      showToast(err instanceof Error ? err.message : 'Không tạo được Link Cloud', 'error');
+    } finally {
+      setCloudPublishing(false);
+    }
+  };
+
+  const handleCopyCloud = async (text: string, label: string) => {
+    await Clipboard.setStringAsync(text);
+    setCopied(true);
+    haptics.playCorrect();
+    showToast(`Đã sao chép ${label}!`);
+    setTimeout(() => setCopied(false), 2000);
+  };
+
+  const handleExportPdf = async () => {
+    if (pdfExporting) return;
+    setPdfExporting(true);
+    try {
+      const res = await exportQuizToPrintablePdf(quiz, subject, {
+        includeAnswers: pdfIncludeAnswers,
+        includeExplanations: pdfIncludeAnswers && pdfIncludeExplanations,
+      });
+      haptics.playCorrect();
+      showToast(
+        res.mode === 'print_window'
+          ? 'Đã mở cửa sổ in PDF — chọn "Lưu dưới dạng PDF"!'
+          : res.mode === 'download_html'
+          ? 'Đã tải bản in HTML — mở file rồi nhấn Ctrl+P để lưu PDF!'
+          : 'Đã mở hộp thoại chia sẻ đề thi!'
+      );
+    } catch (err: unknown) {
+      haptics.playWrong();
+      showToast(err instanceof Error ? err.message : 'Lỗi khi xuất đề PDF', 'error');
+    } finally {
+      setPdfExporting(false);
     }
   };
 
@@ -114,10 +181,9 @@ export function ShareQuizQRModal({
         style={[
           styles.overlay,
           {
-            backgroundColor:
-              Platform.OS === 'web'
-                ? hexToRgba(colors.bg, colors.isDark ? 0.38 : 0.26)
-                : hexToRgba(colors.bg, colors.isDark ? 0.24 : 0.16),
+            backgroundColor: colors.isDark
+              ? 'rgba(0, 0, 0, 0.54)'
+              : 'rgba(15, 23, 42, 0.26)',
           },
           webBlur,
         ]}
@@ -127,36 +193,277 @@ export function ShareQuizQRModal({
         )}
         <Pressable style={styles.absFill} onPress={onClose} />
 
-        <View
+        <SpringModalCard
           style={[
             styles.card,
-            { backgroundColor: colors.card },
-            softShadow(colors.isDark, 'lg'),
+            { backgroundColor: colors.card, borderRadius: 28, padding: 24, gap: 16 },
+            Platform.OS === 'web'
+              ? ({
+                  boxShadow: colors.isDark
+                    ? '0 28px 70px -14px rgba(0,0,0,0.82)'
+                    : '0 28px 70px -18px rgba(15,23,42,0.22)',
+                } as unknown as ViewStyle)
+              : softShadow(colors.isDark, 'lg'),
           ]}
         >
           <View style={styles.header}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 11, flex: 1 }}>
-              <View style={[styles.iconCircle, { backgroundColor: colors.primarySoft }]}>
-                <Ionicons name="qr-code-outline" size={18} color={colors.primary} />
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12, flex: 1 }}>
+              <View style={[styles.iconCircle, { backgroundColor: colors.primarySoft, borderRadius: 13 }]}>
+                <Ionicons name="share-outline" size={18} color={colors.primary} />
               </View>
-              <View style={{ flex: 1 }}>
-                <Text style={[TYPO.title3, { color: colors.text }]}>Chia sẻ bộ đề</Text>
-                <Text style={{ fontSize: 12, color: colors.textMuted }} numberOfLines={1}>
+              <View style={{ flex: 1, gap: 2 }}>
+                <Text style={{ fontSize: 18, fontWeight: '700', color: colors.text, letterSpacing: -0.35 }}>
+                  Chia sẻ bộ đề
+                </Text>
+                <Text style={{ fontSize: 12.5, color: colors.textMuted }} numberOfLines={1}>
                   {quiz.title}
                 </Text>
               </View>
             </View>
-            <HoverPillButton
-              colors={colors}
-              variant="subtle"
-              onPress={onClose}
-              contentStyle={{ width: 32, height: 32 }}
+            <Pressable
+              onPress={() => {
+                haptics.playSelect();
+                onClose();
+              }}
+              hitSlop={8}
+              style={({ pressed }) => [
+                {
+                  width: 32,
+                  height: 32,
+                  borderRadius: 16,
+                  backgroundColor: colors.cardAlt,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  opacity: pressed ? 0.65 : 1,
+                },
+                Platform.OS === 'web' ? ({ cursor: 'pointer' } as unknown as ViewStyle) : undefined,
+              ]}
             >
               <Ionicons name="close" size={16} color={colors.textSecondary} />
-            </HoverPillButton>
+            </Pressable>
           </View>
 
+          {/* Floating Sliding Segmented Tab Bar */}
+          <SlidingSegmentedControl
+            options={[
+              {
+                id: 'cloud',
+                label: 'Link Cloud',
+                icon: <Ionicons name="cloud-upload-outline" size={15} color={colors.textMuted} />,
+                activeIcon: <Ionicons name="cloud-upload-outline" size={15} color={colors.primary} />,
+              },
+              {
+                id: 'pdf',
+                label: 'Xuất PDF',
+                icon: <Ionicons name="document-text-outline" size={15} color={colors.textMuted} />,
+                activeIcon: <Ionicons name="document-text-outline" size={15} color={colors.primary} />,
+              },
+              {
+                id: 'qr',
+                label: 'QR Offline',
+                icon: <Ionicons name="qr-code-outline" size={15} color={colors.textMuted} />,
+                activeIcon: <Ionicons name="qr-code-outline" size={15} color={colors.primary} />,
+              },
+            ]}
+            value={shareTab}
+            onChange={setShareTab}
+            trackBg={colors.cardAlt}
+            activeBg={colors.card}
+            activeTextColor={colors.text}
+            inactiveTextColor={colors.textSecondary}
+            height={36}
+            padding={4}
+            borderRadius={14}
+          />
+
           <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ gap: 14 }}>
+            {shareTab === 'cloud' && (
+              <View style={{ gap: 12 }}>
+                {cloudResult ? (
+                  <>
+                    <View style={[styles.qrStage, { backgroundColor: colors.cardAlt }]}>
+                      <View style={styles.qrWhiteBox}>
+                        <QRCode value={cloudResult.url} size={172} color="#141418" backgroundColor="#FFFFFF" />
+                      </View>
+                      <Text style={{ fontSize: 18, fontWeight: '800', letterSpacing: 2, color: colors.primary }}>
+                        {cloudResult.code}
+                      </Text>
+                      <Text style={{ fontSize: 12, color: colors.textMuted, textAlign: 'center' }} numberOfLines={2}>
+                        {cloudResult.url}
+                      </Text>
+                    </View>
+                    <View style={styles.actionsRow}>
+                      <HoverPillButton
+                        colors={colors}
+                        variant="primary"
+                        onPress={() => handleCopyCloud(cloudResult.url, 'Link Cloud')}
+                        style={{ flex: 1 }}
+                        contentStyle={{ gap: 6, height: 42 }}
+                      >
+                        <Ionicons name={copied ? 'checkmark' : 'link-outline'} size={16} color="#FFFFFF" />
+                        <Text style={{ color: '#FFFFFF', fontSize: 13, fontWeight: '600' }}>
+                          {copied ? 'Đã chép Link' : 'Chép Link'}
+                        </Text>
+                      </HoverPillButton>
+                      <HoverPillButton
+                        colors={colors}
+                        variant="subtle"
+                        onPress={() => handleCopyCloud(cloudResult.code, 'mã Cloud')}
+                        style={{ flex: 1 }}
+                        contentStyle={{ gap: 6, height: 42 }}
+                      >
+                        <Ionicons name="copy-outline" size={16} color={colors.text} />
+                        <Text style={{ color: colors.text, fontSize: 13, fontWeight: '600' }}>
+                          Chép mã
+                        </Text>
+                      </HoverPillButton>
+                    </View>
+                  </>
+                ) : (
+                  <View style={[styles.qrStage, { backgroundColor: colors.cardAlt, paddingVertical: 22 }]}>
+                    <View
+                      style={{
+                        width: 52,
+                        height: 52,
+                        borderRadius: 16,
+                        backgroundColor: colors.primarySoft,
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                      }}
+                    >
+                      <Ionicons name="cloud-upload-outline" size={26} color={colors.primary} />
+                    </View>
+                    <Text style={{ fontSize: 14.5, fontWeight: '700', color: colors.text, textAlign: 'center' }}>
+                      Chia sẻ trọn bộ {quiz.questions.length} câu qua Link Cloud
+                    </Text>
+                    <Text style={{ fontSize: 12.5, color: colors.textMuted, textAlign: 'center', lineHeight: 18 }}>
+                      Không giới hạn độ dài như mã QR offline. Tạo 1 đường link ngắn & mã 10 ký tự gửi bạn bè mở là nhập toàn bộ bộ đề ngay.
+                    </Text>
+                    <Pressable
+                      onPress={handlePublishCloudLink}
+                      style={({ pressed }) => [
+                        {
+                          width: '100%',
+                          height: 44,
+                          borderRadius: 14,
+                          backgroundColor: colors.primary,
+                          flexDirection: 'row',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          gap: 8,
+                          marginTop: 4,
+                          opacity: pressed ? 0.85 : 1,
+                        },
+                        Platform.OS === 'web'
+                          ? ({ cursor: 'pointer' } as unknown as ViewStyle)
+                          : undefined,
+                      ]}
+                    >
+                      {cloudPublishing ? (
+                        <ActivityIndicator size="small" color="#FFFFFF" />
+                      ) : (
+                        <Ionicons name="cloud-upload-outline" size={16} color="#FFFFFF" />
+                      )}
+                      <Text style={{ color: '#FFFFFF', fontSize: 14, fontWeight: '700' }}>
+                        {cloudPublishing ? 'Đang tải lên Cloud...' : 'Tạo Link Cloud ngay'}
+                      </Text>
+                    </Pressable>
+                  </View>
+                )}
+              </View>
+            )}
+
+            {shareTab === 'pdf' && (
+              <View style={{ gap: 12 }}>
+                <View style={[styles.chunkBox, { backgroundColor: colors.cardAlt, gap: 10 }]}>
+                  <Text style={{ fontSize: 13, fontWeight: '700', color: colors.text }}>
+                    Chọn định dạng bản in A4 ({quiz.questions.length} câu)
+                  </Text>
+                  <View style={{ flexDirection: 'row', gap: 8 }}>
+                    {(
+                      [
+                        { incAns: false, title: 'Đề trắng tự làm', sub: 'Không lộ đáp án, giữ bảng số liệu' },
+                        { incAns: true, title: 'Kèm đáp án & giải', sub: 'Tô xanh đáp án đúng + bảng tra nhanh' },
+                      ] as const
+                    ).map(opt => {
+                      const active = pdfIncludeAnswers === opt.incAns;
+                      return (
+                        <Pressable
+                          key={String(opt.incAns)}
+                          onPress={() => {
+                            haptics.playSelect();
+                            setPdfIncludeAnswers(opt.incAns);
+                          }}
+                          style={{
+                            flex: 1,
+                            padding: 11,
+                            borderRadius: 12,
+                            backgroundColor: active ? colors.primarySoft : colors.cardAlt,
+                            gap: 3,
+                          }}
+                        >
+                          <Text
+                            style={{
+                              fontSize: 12.5,
+                              fontWeight: '700',
+                              color: active ? colors.primary : colors.text,
+                            }}
+                          >
+                            {opt.title}
+                          </Text>
+                          <Text style={{ fontSize: 11, color: colors.textMuted, lineHeight: 15 }}>
+                            {opt.sub}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </View>
+
+                  {pdfIncludeAnswers && (
+                    <Pressable
+                      onPress={() => setPdfIncludeExplanations(v => !v)}
+                      style={{ flexDirection: 'row', alignItems: 'center', gap: 8, paddingTop: 2 }}
+                    >
+                      <Ionicons
+                        name={pdfIncludeExplanations ? 'checkbox' : 'square-outline'}
+                        size={18}
+                        color={pdfIncludeExplanations ? colors.primary : colors.textMuted}
+                      />
+                      <Text style={{ fontSize: 12.5, color: colors.textSecondary }}>
+                        Kèm phần giải thích chi tiết dưới mỗi câu
+                      </Text>
+                    </Pressable>
+                  )}
+                </View>
+
+                <Pressable
+                  onPress={handleExportPdf}
+                  style={({ pressed }) => [
+                    {
+                      height: 44,
+                      borderRadius: 14,
+                      backgroundColor: colors.primary,
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: 8,
+                      opacity: pressed ? 0.85 : 1,
+                    },
+                    Platform.OS === 'web'
+                      ? ({ cursor: 'pointer' } as unknown as ViewStyle)
+                      : undefined,
+                  ]}
+                >
+                  <Ionicons name="download-outline" size={17} color="#FFFFFF" />
+                  <Text style={{ color: '#FFFFFF', fontSize: 14, fontWeight: '700' }}>
+                    {pdfExporting ? 'Đang tạo bản in...' : 'Mở bản in / Lưu PDF'}
+                  </Text>
+                </Pressable>
+              </View>
+            )}
+
+            {shareTab === 'qr' && (
+              <>
             {totalChunks > 1 && (
               <View style={[styles.chunkBox, { backgroundColor: colors.cardAlt }]}>
                 <Text style={{ fontSize: 12, fontWeight: '500', color: colors.textSecondary }}>
@@ -253,8 +560,10 @@ export function ShareQuizQRModal({
                 <Text style={{ color: colors.text, fontSize: 13, fontWeight: '600' }}>Chia sẻ</Text>
               </HoverPillButton>
             </View>
+              </>
+            )}
           </ScrollView>
-        </View>
+        </SpringModalCard>
       </View>
     </Modal>
   );

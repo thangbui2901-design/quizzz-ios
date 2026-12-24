@@ -118,6 +118,117 @@ const BATCH_EXPLAIN_SCHEMA = {
   required: ['explanations'],
 };
 
+const BATCH_SOLVE_SCHEMA = {
+  type: 'object',
+  properties: {
+    solutions: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          id: { type: 'string' },
+          correctOptionId: { type: 'string', enum: ['A', 'B', 'C', 'D'] },
+          explanation: { type: 'string' },
+          confidence: { type: 'string', enum: ['high', 'medium', 'low'] },
+          topicTag: { type: 'string' },
+        },
+        required: ['id', 'correctOptionId', 'explanation', 'confidence'],
+      },
+    },
+  },
+  required: ['solutions'],
+};
+
+const BATCH_TAG_SCHEMA = {
+  type: 'object',
+  properties: {
+    items: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          id: { type: 'string' },
+          tags: {
+            type: 'array',
+            items: { type: 'string' },
+          },
+        },
+        required: ['id', 'tags'],
+      },
+    },
+  },
+  required: ['items'],
+};
+
+const HYBRID_REPAIR_SCHEMA = {
+  type: 'object',
+  properties: {
+    repaired: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          index: { type: 'integer' },
+          content: { type: 'string' },
+          options: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                id: { type: 'string', enum: ['A', 'B', 'C', 'D'] },
+                text: { type: 'string' },
+              },
+              required: ['id', 'text'],
+            },
+          },
+          correctOptionId: { type: 'string' },
+          explanation: { type: 'string' },
+        },
+        required: ['index', 'content', 'options'],
+      },
+    },
+  },
+  required: ['repaired'],
+};
+
+const VERBATIM_EXTRACT_SCHEMA = {
+  type: 'object',
+  properties: {
+    questions: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          content: { type: 'string' },
+          options: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                id: { type: 'string', enum: ['A', 'B', 'C', 'D'] },
+                text: { type: 'string' },
+              },
+              required: ['id', 'text'],
+            },
+          },
+          correctOptionId: { type: 'string' },
+          explanation: { type: 'string' },
+          tags: { type: 'array', items: { type: 'string' } },
+        },
+        required: ['content', 'options'],
+      },
+    },
+  },
+  required: ['questions'],
+};
+
+export interface BatchSolvedItem {
+  correctOptionId: string;
+  explanation: string;
+  confidence: 'high' | 'medium' | 'low';
+  topicTag?: string;
+}
+
 function readEnvApiKey(): string | null {
   const k = process.env.EXPO_PUBLIC_GEMINI_API_KEY?.trim();
   return k && k.length > 10 ? k : null;
@@ -536,6 +647,197 @@ export const geminiAiService = {
   },
 
   /**
+   * Batch Auto-Solve: uses high-reasoning Gemini to solve unanswered multiple-choice questions,
+   * returning correctOptionId, step-by-step explanation, confidence level, and topic tag.
+   */
+  async batchSolveQuestions(params: {
+    questions: Question[];
+    subjectName?: string;
+    onProgress?: (done: number, total: number) => void;
+    shouldAbort?: () => boolean;
+  }): Promise<Record<string, BatchSolvedItem>> {
+    const apiKey = await this.getApiKey();
+    if (!apiKey) {
+      throw new Error(
+        'Chưa cấu hình Gemini API Key. Vào Cài đặt → Trợ lý AI (Gemini) để dán key.'
+      );
+    }
+
+    const [model, savedThinking] = await Promise.all([
+      this.getModel(),
+      this.getThinkingLevel(),
+    ]);
+    // Solving financial/academic calculations benefits from at least medium/high thinking
+    const solveThinking: GeminiThinkingLevel =
+      savedThinking === 'minimal' || savedThinking === 'low' ? 'medium' : savedThinking;
+
+    const client = new GoogleGenAI({ apiKey });
+    const resultMap: Record<string, BatchSolvedItem> = {};
+    const CHUNK_SIZE = 5; // Smaller chunks for careful math/case reasoning
+    const total = params.questions.length;
+
+    for (let i = 0; i < total; i += CHUNK_SIZE) {
+      if (params.shouldAbort?.()) break;
+      const chunk = params.questions.slice(i, i + CHUNK_SIZE);
+
+      const compactItems = chunk.map((q, idx) => {
+        const opts = q.options.map(o => `${o.id}. ${o.text}`).join('\n');
+        return `--- CÂU #${idx + 1} [id="${q.id}"] ---\n${q.content}\nPhương án:\n${opts}`;
+      });
+
+      const prompt = [
+        params.subjectName ? `Môn học: ${params.subjectName}` : '',
+        'Hãy giải cẩn thận từng câu hỏi trắc nghiệm dưới đây (đặc biệt kiểm tra kỹ phép tính tài chính, đơn vị, công thức, và từng phương án A/B/C/D).',
+        'Với mỗi câu, trả về:',
+        '- id: giữ nguyên chính xác id trong ngoặc vuông.',
+        '- correctOptionId: A, B, C hoặc D khớp nhất với kết quả tính toán/kiến thức.',
+        '- explanation: các bước tính ngắn gọn, rõ công thức và kết quả đối chiếu (2–4 dòng tiếng Việt).',
+        '- confidence: "high" nếu chắc chắn >90%, "medium" nếu có thể có cách hiểu khác, "low" nếu đề thiếu dữ kiện hoặc đáp án không khớp tuyệt đối.',
+        '- topicTag: 1 nhãn dạng bài ngắn gọn (2–4 từ tiếng Việt, ví dụ: "Hạn mức tín dụng", "Cho vay dự án", "Chiết khấu", "Phân loại nợ").',
+        '',
+        compactItems.join('\n\n'),
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+      try {
+        const res = await client.interactions.create({
+          model,
+          system_instruction:
+            'Bạn là giảng viên đại học giải bài tập trắc nghiệm & tình huống học thuật tiếng Việt. Tính toán cẩn thận từng bước trước khi chọn đáp án và trả về JSON đúng schema.',
+          input: prompt,
+          response_format: BATCH_SOLVE_SCHEMA,
+          generation_config: {
+            thinking_level: solveThinking,
+          },
+          store: false,
+        });
+
+        const parsed = JSON.parse(stripJsonFences(res.output_text || '')) as {
+          solutions?: {
+            id: string;
+            correctOptionId: string;
+            explanation: string;
+            confidence?: 'high' | 'medium' | 'low';
+            topicTag?: string;
+          }[];
+        };
+
+        (parsed.solutions || []).forEach(item => {
+          const letter = String(item?.correctOptionId || '').toUpperCase();
+          if (item?.id && ['A', 'B', 'C', 'D'].includes(letter)) {
+            resultMap[item.id] = {
+              correctOptionId: letter,
+              explanation: String(item.explanation || '').trim(),
+              confidence:
+                item.confidence === 'high' || item.confidence === 'medium' || item.confidence === 'low'
+                  ? item.confidence
+                  : 'medium',
+              topicTag: item.topicTag ? String(item.topicTag).trim().slice(0, 40) : undefined,
+            };
+          }
+        });
+      } catch (err) {
+        throw new Error(normalizeGeminiError(err));
+      }
+
+      params.onProgress?.(Math.min(total, i + chunk.length), total);
+    }
+
+    return resultMap;
+  },
+
+  /**
+   * Batch Auto-Tag: classifies questions into consistent topic tags for Weakness Analytics.
+   */
+  async batchAutoTagQuestions(params: {
+    questions: Question[];
+    subjectName?: string;
+    onProgress?: (done: number, total: number) => void;
+    shouldAbort?: () => boolean;
+  }): Promise<Record<string, string[]>> {
+    const apiKey = await this.getApiKey();
+    if (!apiKey) {
+      throw new Error(
+        'Chưa cấu hình Gemini API Key. Vào Cài đặt → Trợ lý AI (Gemini) để dán key.'
+      );
+    }
+
+    const [model, thinkingLevel] = await Promise.all([
+      this.getModel(),
+      this.getThinkingLevel(),
+    ]);
+
+    const client = new GoogleGenAI({ apiKey });
+    const resultMap: Record<string, string[]> = {};
+    const CHUNK_SIZE = 20;
+    const total = params.questions.length;
+    const discoveredTags = new Set<string>();
+
+    for (let i = 0; i < total; i += CHUNK_SIZE) {
+      if (params.shouldAbort?.()) break;
+      const chunk = params.questions.slice(i, i + CHUNK_SIZE);
+
+      const compactItems = chunk.map(
+        (q, idx) => `#${idx + 1} [id="${q.id}"] ${q.content.slice(0, 260).replace(/\s+/g, ' ')}`
+      );
+
+      const existingHint =
+        discoveredTags.size > 0
+          ? `Ưu tiên tái sử dụng các nhãn đã đặt để gom nhóm nhất quán: ${Array.from(discoveredTags).join(', ')}.`
+          : 'Hãy đặt tối đa 5–7 nhóm nhãn dạng bài thống nhất, ngắn gọn (2–4 từ tiếng Việt).';
+
+      const prompt = [
+        params.subjectName ? `Môn học: ${params.subjectName}` : '',
+        `Phân loại dạng bài / chủ đề cho từng câu hỏi dưới đây (mỗi câu gắn 1 nhãn chính xác nhất, tối đa 2 nhãn).`,
+        existingHint,
+        'Giữ nguyên chính xác trường id của mỗi câu.',
+        '',
+        compactItems.join('\n'),
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+      try {
+        const res = await client.interactions.create({
+          model,
+          system_instruction:
+            'Bạn là chuyên gia phân loại ngân hàng câu hỏi ôn thi đại học. Trả về JSON đúng schema, nhãn ngắn gọn, nhất quán.',
+          input: prompt,
+          response_format: BATCH_TAG_SCHEMA,
+          generation_config: {
+            thinking_level: thinkingLevel === 'high' ? 'medium' : thinkingLevel,
+          },
+          store: false,
+        });
+
+        const parsed = JSON.parse(stripJsonFences(res.output_text || '')) as {
+          items?: { id: string; tags?: string[] }[];
+        };
+
+        (parsed.items || []).forEach(item => {
+          if (item?.id && Array.isArray(item.tags)) {
+            const cleanTags = item.tags
+              .map(t => String(t).trim().replace(/^#/, '').slice(0, 36))
+              .filter(Boolean)
+              .slice(0, 2);
+            if (cleanTags.length > 0) {
+              resultMap[item.id] = cleanTags;
+              cleanTags.forEach(t => discoveredTags.add(t));
+            }
+          }
+        });
+      } catch (err) {
+        throw new Error(normalizeGeminiError(err));
+      }
+
+      params.onProgress?.(Math.min(total, i + chunk.length), total);
+    }
+
+    return resultMap;
+  },
+
+  /**
    * AI Study Coach: analyzes wrong + skipped + slowest questions after an exam attempt.
    */
   async streamStudyCoachDiagnosis(params: {
@@ -726,6 +1028,238 @@ export const geminiAiService = {
       }
 
       return valid;
+    } catch (err) {
+      throw new Error(normalizeGeminiError(err));
+    }
+  },
+
+  /**
+   * Hybrid AI Auto-Repair: surgically fixes ONLY the broken/malformed raw question blocks
+   * that failed offline rule parsing, keeping all valid questions untouched.
+   */
+  async repairBrokenQuestions(params: {
+    brokenItems: { index: number; rawBlock: string }[];
+    subjectName?: string;
+    onProgress?: (done: number, total: number) => void;
+  }): Promise<Record<number, Question>> {
+    const apiKey = await this.getApiKey();
+    if (!apiKey) {
+      throw new Error(
+        'Chưa cấu hình Gemini API Key. Vào Cài đặt → Trợ lý AI (Gemini) để dán key.'
+      );
+    }
+
+    const [model, thinkingLevel] = await Promise.all([
+      this.getModel(),
+      this.getThinkingLevel(),
+    ]);
+
+    const client = new GoogleGenAI({ apiKey });
+    const repairedMap: Record<number, Question> = {};
+    const CHUNK_SIZE = 5;
+    const total = params.brokenItems.length;
+
+    for (let i = 0; i < total; i += CHUNK_SIZE) {
+      const chunk = params.brokenItems.slice(i, i + CHUNK_SIZE);
+      const blocksText = chunk
+        .map(item => `=== BLOCK [index=${item.index}] ===\n${item.rawBlock}`)
+        .join('\n\n');
+
+      const prompt = [
+        params.subjectName ? `Môn học: ${params.subjectName}` : '',
+        'Các đoạn văn bản dưới đây là câu hỏi trắc nghiệm bị lỗi định dạng khi bóc tách (thiếu phương án, gộp dòng, sai ký tự OCR hoặc lẫn đáp án).',
+        'Nhiệm vụ: Bóc tách lại NGUYÊN VĂN chính xác từng block theo đúng trường index:',
+        '- Giữ nguyên 100% số liệu, nội dung câu hỏi (nếu có bảng số liệu hãy trình bày bằng bảng Markdown | Cột 1 | Cột 2 |).',
+        '- Tách đủ 4 phương án A, B, C, D rõ ràng.',
+        '- Chỉ điền correctOptionId ("A"|"B"|"C"|"D") nếu trong văn bản gốc có đánh dấu đáp án (như *, Đáp án:, Chọn...), nếu không có thì để chuỗi rỗng "".',
+        '- Tách lời giải thích (nếu có) vào explanation.',
+        '',
+        blocksText,
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+      try {
+        const res = await client.interactions.create({
+          model,
+          system_instruction:
+            'Bạn là công cụ chuẩn hóa văn bản đề thi trắc nghiệm tiếng Việt. Không tự bịa thêm câu hỏi, chỉ tách lại đúng cấu trúc từ văn bản gốc và trả về JSON hợp lệ.',
+          input: prompt,
+          response_format: HYBRID_REPAIR_SCHEMA,
+          generation_config: {
+            thinking_level: thinkingLevel === 'high' ? 'medium' : thinkingLevel,
+          },
+          store: false,
+        });
+
+        const parsed = JSON.parse(stripJsonFences(res.output_text || '')) as {
+          repaired?: {
+            index: number;
+            content: string;
+            options: { id: string; text: string }[];
+            correctOptionId?: string;
+            explanation?: string;
+          }[];
+        };
+
+        (parsed.repaired || []).forEach(item => {
+          if (typeof item?.index !== 'number' || !item?.content) return;
+          const normalizedOpts = ['A', 'B', 'C', 'D'].map((letter, idx) => {
+            const found =
+              item.options?.find(o => o.id?.toUpperCase() === letter) || item.options?.[idx];
+            return { id: letter, text: String(found?.text || '').trim() };
+          });
+          const rawCorr = String(item.correctOptionId || '').trim().toUpperCase();
+          const validCorr = ['A', 'B', 'C', 'D'].includes(rawCorr) ? rawCorr : null;
+          const filled = normalizedOpts.filter(o => o.text.length > 0).length;
+
+          repairedMap[item.index] = {
+            id: generateId() + '_rep_' + item.index,
+            type: 'multiple_choice',
+            content: String(item.content).trim(),
+            options: normalizedOpts,
+            correctOptionId: validCorr,
+            explanation: item.explanation ? String(item.explanation).trim() : undefined,
+            hasWarning: filled < 4,
+            warningMessage: filled < 4 ? `AI nhận diện ${filled}/4 phương án` : undefined,
+          };
+        });
+      } catch (err) {
+        throw new Error(normalizeGeminiError(err));
+      }
+
+      params.onProgress?.(Math.min(total, i + chunk.length), total);
+    }
+
+    return repairedMap;
+  },
+
+  /**
+   * AI Verbatim Exam Extractor: extracts existing questions 100% verbatim from scanned PDFs,
+   * exam photos, or messy text WITHOUT inventing new questions.
+   */
+  async extractVerbatimQuestions(params: {
+    sourceText?: string;
+    images?: AiSlideAttachment[];
+    document?: AiDocumentAttachment | null;
+    subjectName?: string;
+    groupId?: string;
+  }): Promise<Question[]> {
+    const apiKey = await this.getApiKey();
+    if (!apiKey) {
+      throw new Error(
+        'Chưa cấu hình Gemini API Key. Vào Cài đặt → Trợ lý AI (Gemini) để dán key.'
+      );
+    }
+
+    const cleanSource = (params.sourceText || '').trim();
+    const images = params.images || [];
+    const doc = params.document || null;
+
+    if (!cleanSource && images.length === 0 && !doc) {
+      throw new Error('Hãy dán đoạn đề bị vỡ, chọn ảnh chụp đề thi hoặc tải file PDF scan.');
+    }
+
+    const [model, thinkingLevel] = await Promise.all([
+      this.getModel(),
+      this.getThinkingLevel(),
+    ]);
+
+    const promptText = [
+      'Hãy BÓC TÁCH NGUYÊN VĂN toàn bộ câu hỏi trắc nghiệm có sẵn trong tài liệu/ảnh/PDF đính kèm sang JSON.',
+      params.subjectName ? `Môn học: ${params.subjectName}.` : '',
+      'Quy tắc bắt buộc:',
+      '- TUYỆT ĐỐI KHÔNG tự bịa câu hỏi mới, giữ nguyên 100% chữ, số liệu, đơn vị trong đề gốc.',
+      '- Nếu câu hỏi có bảng số liệu / bảng cân đối kế toán, trình bày lại bằng bảng Markdown chuẩn (`| Cột 1 | Cột 2 |`).',
+      '- Tách đủ 4 phương án A, B, C, D rõ ràng.',
+      '- Nếu tài liệu gốc có khoanh tròn, tô màu, gạch chân, in đậm hoặc ghi đáp án đúng → điền vào correctOptionId ("A"|"B"|"C"|"D"). Nếu đề gốc KHÔNG có đáp án → để correctOptionId là chuỗi rỗng "".',
+      '- Nếu có lời giải thích sẵn trong tài liệu → đưa vào explanation.',
+      cleanSource ? `\n--- VĂN BẢN ĐỀ GỐC ---\n${cleanSource.slice(0, 32000)}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    const hasMultimodal = images.length > 0 || Boolean(doc);
+    const inputPayload = hasMultimodal
+      ? [
+          { type: 'text' as const, text: promptText },
+          ...(doc
+            ? [
+                {
+                  type: 'document' as const,
+                  data: doc.base64.replace(/^data:[^;]+;base64,/, ''),
+                  mime_type: doc.mimeType as 'application/pdf',
+                },
+              ]
+            : []),
+          ...images.map(img => ({
+            type: 'image' as const,
+            data: img.base64.replace(/^data:[^;]+;base64,/, ''),
+            mime_type: (img.mimeType || 'image/jpeg') as
+              | 'image/jpeg'
+              | 'image/png'
+              | 'image/webp',
+          })),
+        ]
+      : promptText;
+
+    try {
+      const client = new GoogleGenAI({ apiKey });
+      const res = await client.interactions.create({
+        model,
+        system_instruction:
+          'Bạn là chuyên gia số hóa đề thi trắc nghiệm tiếng Việt. Luôn chép nguyên văn chính xác từng con số, công thức, bảng biểu và đáp án có trong ảnh/PDF/văn bản gốc.',
+        input: inputPayload,
+        response_format: VERBATIM_EXTRACT_SCHEMA,
+        generation_config: {
+          thinking_level: thinkingLevel,
+        },
+        store: false,
+      });
+
+      const parsed = JSON.parse(stripJsonFences(res.output_text || '')) as {
+        questions?: {
+          content: string;
+          options: { id: string; text: string }[];
+          correctOptionId?: string;
+          explanation?: string;
+          tags?: string[];
+        }[];
+      };
+
+      const list = Array.isArray(parsed?.questions) ? parsed.questions : [];
+      const extracted: Question[] = [];
+
+      list.forEach((item, idx) => {
+        if (!item?.content) return;
+        const normalizedOpts = ['A', 'B', 'C', 'D'].map((letter, oIdx) => {
+          const found =
+            item.options?.find(o => o.id?.toUpperCase() === letter) || item.options?.[oIdx];
+          return { id: letter, text: String(found?.text || '').trim() };
+        });
+        const rawCorr = String(item.correctOptionId || '').trim().toUpperCase();
+        const validCorr = ['A', 'B', 'C', 'D'].includes(rawCorr) ? rawCorr : null;
+        const filled = normalizedOpts.filter(o => o.text.length > 0).length;
+
+        extracted.push({
+          id: generateId() + '_vb_' + idx,
+          type: 'multiple_choice',
+          groupId: params.groupId,
+          content: String(item.content).trim(),
+          options: normalizedOpts,
+          correctOptionId: validCorr,
+          explanation: item.explanation ? String(item.explanation).trim() : undefined,
+          tags: Array.isArray(item.tags) && item.tags.length > 0 ? item.tags.slice(0, 2) : undefined,
+          hasWarning: filled < 4,
+          warningMessage: filled < 4 ? `Chỉ nhận diện được ${filled}/4 phương án` : undefined,
+        });
+      });
+
+      if (extracted.length === 0) {
+        throw new Error('AI không tìm thấy câu hỏi trắc nghiệm nào trong tài liệu này.');
+      }
+
+      return extracted;
     } catch (err) {
       throw new Error(normalizeGeminiError(err));
     }

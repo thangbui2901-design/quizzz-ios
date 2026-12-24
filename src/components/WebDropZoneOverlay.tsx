@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { View, Text, Platform, StyleSheet, ViewStyle } from 'react-native';
 import Ionicons from './AppIcon';
-import { BackupData, Quiz } from '../types';
+import { BackupData, Question, Quiz } from '../types';
 import { AppColors, hexToRgba } from '../theme/theme';
 import { extractTextFromBytes } from '../utils/documentExtractor';
 import { generateId, parseSmartQuestions } from '../utils/parser';
@@ -12,6 +12,12 @@ interface WebDropZoneOverlayProps {
   defaultSubjectId: string;
   onImportBackup: (data: BackupData) => Promise<void>;
   onImportQuizDraft: (quiz: Quiz, parsedCount: number, warning?: string) => void;
+  onDropForWorkbench?: (payload: {
+    rawText: string;
+    fileName: string;
+    preParsed?: Question[];
+    extractedImages?: Record<string, string>;
+  }) => void;
   showToast: (msg: string, type?: 'success' | 'error') => void;
 }
 
@@ -26,6 +32,7 @@ export function WebDropZoneOverlay({
   defaultSubjectId,
   onImportBackup,
   onImportQuizDraft,
+  onDropForWorkbench,
   showToast,
 }: WebDropZoneOverlayProps) {
   const [isDragging, setIsDragging] = useState(false);
@@ -83,21 +90,38 @@ export function WebDropZoneOverlay({
 
         if (
           lower.endsWith('.docx') ||
+          lower.endsWith('.xlsx') ||
+          lower.endsWith('.csv') ||
           lower.endsWith('.pdf') ||
           lower.endsWith('.txt') ||
           lower.endsWith('.md')
         ) {
           const buf = await file.arrayBuffer();
           const extracted = await extractTextFromBytes(new Uint8Array(buf), file.name, file.type);
-          if (!extracted.text || extracted.text.trim().length < 5) {
+          if (
+            (!extracted.text || extracted.text.trim().length < 5) &&
+            (!extracted.preParsedQuestions || extracted.preParsedQuestions.length === 0)
+          ) {
             showToast(
               extracted.warning || 'Không trích xuất được nội dung từ file này.',
               'error'
             );
             return;
           }
-          const questions = parseSmartQuestions(extracted.text);
-          const cleanTitle = file.name.replace(/\.(docx|pdf|txt|md)$/i, '').trim() || 'Bộ đề nhập mới';
+
+          if (onDropForWorkbench) {
+            onDropForWorkbench({
+              rawText: extracted.text,
+              fileName: file.name,
+              preParsed: extracted.preParsedQuestions,
+              extractedImages: extracted.extractedImages,
+            });
+            return;
+          }
+
+          const questions =
+            extracted.preParsedQuestions || parseSmartQuestions(extracted.text);
+          const cleanTitle = file.name.replace(/\.(docx|xlsx|csv|pdf|txt|md)$/i, '').trim() || 'Bộ đề nhập mới';
           const now = Date.now();
           const draftQuiz: Quiz = {
             id: generateId(),
@@ -116,7 +140,7 @@ export function WebDropZoneOverlay({
           return;
         }
 
-        showToast('Chỉ hỗ trợ kéo thả file .docx, .pdf, .txt, .md hoặc .json', 'error');
+        showToast('Chỉ hỗ trợ kéo thả file .docx, .xlsx, .csv, .pdf, .txt, .md hoặc .json', 'error');
       } catch {
         showToast('Không thể đọc file vừa thả. Vui lòng thử lại.', 'error');
       } finally {
@@ -134,7 +158,7 @@ export function WebDropZoneOverlay({
       window.removeEventListener('dragleave', onDragLeave);
       window.removeEventListener('drop', onDrop);
     };
-  }, [disabled, defaultSubjectId, onImportBackup, onImportQuizDraft, showToast]);
+  }, [disabled, defaultSubjectId, onImportBackup, onImportQuizDraft, onDropForWorkbench, showToast]);
 
   if (Platform.OS !== 'web' || (!isDragging && !isProcessing)) return null;
 
@@ -172,7 +196,7 @@ export function WebDropZoneOverlay({
           {isProcessing ? 'Đang phân tích file...' : 'Thả file vào đây để nhập ngay'}
         </Text>
         <Text style={[styles.subtitle, { color: colors.textSecondary }]}>
-          Hỗ trợ đề thi Word (.docx), PDF, văn bản (.txt/.md) hoặc bản sao lưu Quizzz (.json)
+          Hỗ trợ đề thi Word (.docx), Excel (.xlsx/.csv), PDF, văn bản (.txt/.md) hoặc sao lưu (.json)
         </Text>
       </View>
     </View>

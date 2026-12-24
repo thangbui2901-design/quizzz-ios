@@ -18,19 +18,27 @@ import Svg, {
 } from 'react-native-svg';
 import Ionicons from '../components/AppIcon';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { QuizAttempt, Subject, Quiz } from '../types';
+import { QuizAttempt, Subject, Quiz, Question } from '../types';
 import {
   AppColors,
+  EDITORIAL_SERIF,
   TYPO,
   hexToRgba,
   resolveSubjectIonicon,
   softShadow,
   useResponsive,
 } from '../theme/theme';
-import { AnimatedProgressBar, SlidingSegmentedControl } from '../components/AnimatedPrimitives';
+import {
+  AnimatedProgressBar,
+  SlidingSegmentedControl,
+  FadeInSlide,
+  CountUpText,
+  GrowingChartBar,
+} from '../components/AnimatedPrimitives';
 import { SpotlightCard } from '../components/LuxuryPrimitives';
 import { AppTopBar } from '../components/AppTopBar';
 import { ActionSheetModal } from '../components/ActionSheetModal';
+import { StudyHeatmapCard, TagWeaknessCard } from '../components/StudyAnalyticsWidgets';
 import {
   formatDuration,
   getTodayDateKey,
@@ -46,6 +54,7 @@ interface HistoryScreenProps {
   onReviewAttempt: (attempt: QuizAttempt) => void;
   onDeleteAttempt: (attemptId: string) => Promise<void>;
   onSelectSubject?: (subjectId: string) => void;
+  onPracticeTag?: (tag: string, questions: Question[]) => void;
   onOpenSpotlight: () => void;
   onToggleThemeRipple: (origin?: { x?: number; y?: number }) => void;
   onOpenScanQR: () => void;
@@ -221,13 +230,15 @@ export function HistoryScreen({
   onReviewAttempt,
   onDeleteAttempt,
   onSelectSubject,
+  onPracticeTag,
   onOpenSpotlight,
   onToggleThemeRipple,
   onOpenScanQR,
 }: HistoryScreenProps) {
-  const { isTablet } = useResponsive();
+  const { isTablet, width: viewportWidth } = useResponsive();
+  const hasDesktopSidebar = viewportWidth >= 960;
   const insets = useSafeAreaInsets();
-  const [subTab, setSubTab] = useState<'timeline' | 'subjects'>('timeline');
+  const [subTab, setSubTab] = useState<'overview' | 'timeline' | 'subjects'>('overview');
   const [confirmDeleteAttempt, setConfirmDeleteAttempt] = useState<QuizAttempt | null>(null);
 
   const todayKey = useMemo(() => getTodayDateKey(), []);
@@ -341,9 +352,9 @@ export function HistoryScreen({
       contentContainerStyle={[
         styles.container,
         {
-          paddingTop: insets.top + 14,
-          paddingBottom: Math.max(insets.bottom + 124, 142),
-          paddingHorizontal: isTablet ? 36 : 18,
+          paddingTop: insets.top + (hasDesktopSidebar ? 26 : 14),
+          paddingBottom: hasDesktopSidebar ? 52 : Math.max(insets.bottom + 116, 134),
+          paddingHorizontal: isTablet ? 40 : 18,
           maxWidth: 1120,
           alignSelf: 'center',
           width: '100%',
@@ -353,180 +364,191 @@ export function HistoryScreen({
     >
       {/* Top Bar + Editorial Title */}
       <View style={styles.headerBlock}>
-        <AppTopBar
-          colors={colors}
-          onOpenSpotlight={onOpenSpotlight}
-          onToggleThemeRipple={onToggleThemeRipple}
-          onOpenScanQR={onOpenScanQR}
-        />
+        {!hasDesktopSidebar && (
+          <AppTopBar
+            colors={colors}
+            onOpenSpotlight={onOpenSpotlight}
+            onToggleThemeRipple={onToggleThemeRipple}
+            onOpenScanQR={onOpenScanQR}
+          />
+        )}
 
         <View style={[styles.titleRow, !isTablet && { flexDirection: 'column', alignItems: 'flex-start' }]}>
-          <View style={{ gap: 3 }}>
-            <Text style={[styles.greetingTitle, { color: colors.text }]}>Lịch sử & Thống kê</Text>
-            <Text style={[styles.greetingMeta, { color: colors.textMuted }]}>
-              Phân tích điểm số, xu hướng phong độ và nhật ký luyện đề
-            </Text>
-          </View>
+          <Text style={[styles.greetingTitle, { color: colors.text }]}>
+            Thống kê
+          </Text>
 
           <SlidingSegmentedControl
             options={[
+              { id: 'overview' as const, label: 'Tổng quan' },
               { id: 'timeline' as const, label: `Nhật ký (${attempts.length})` },
-              { id: 'subjects' as const, label: `Theo môn (${subjectMastery.length})` },
+              { id: 'subjects' as const, label: 'Theo môn' },
             ]}
             value={subTab}
             onChange={setSubTab}
-            trackBg={colors.card}
-            activeBg={colors.primary}
-            activeTextColor="#FFFFFF"
+            trackBg={colors.cardAlt}
+            activeBg={colors.card}
+            activeTextColor={colors.text}
             inactiveTextColor={colors.textSecondary}
-            height={32}
-            style={{ minWidth: 260 }}
+            height={36}
+            style={{ minWidth: isTablet ? 330 : 280 }}
           />
         </View>
       </View>
 
-      {/* Apple Health Asymmetric Analytics Studio (Big Score + SVG Trajectory Chart) */}
-      <View style={[styles.analyticsRow, !isTablet && { flexDirection: 'column' }]}>
-        {/* Left: Editorial Score Card */}
-        <SpotlightCard
-          colors={colors}
-          accentColor={
-            summary.avgScoreNum >= 8
-              ? colors.success
-              : summary.avgScoreNum >= 5
-              ? colors.primary
-              : colors.warning
-          }
-          ambientCorner
-          hoverLift={false}
-          style={isTablet ? { flex: 1 } : undefined}
-          contentStyle={[
-            styles.scoreHeroCard,
-            { borderTopWidth: 1, borderTopColor: topRimHighlight },
-          ]}
-        >
-          <View style={styles.spaceBetween}>
-            <Text style={[styles.eyebrow, { color: colors.textMuted }]}>ĐIỂM TRUNG BÌNH</Text>
-            {summary.trendDelta !== null && summary.trendDelta !== 0 ? (
+      {/* TAB 1: WOW Visual Analytics Studio (Overview) */}
+      {subTab === 'overview' && (
+        <View style={{ gap: 18 }}>
+          <FadeInSlide delay={0} offsetY={12}>
+          <View style={[styles.analyticsRow, !isTablet && { flexDirection: 'column' }]}>
+            {/* Left: Crisp Score Card */}
+            <SpotlightCard
+              colors={colors}
+              accentColor={
+                summary.avgScoreNum >= 8
+                  ? colors.success
+                  : summary.avgScoreNum >= 5
+                  ? colors.primary
+                  : colors.warning
+              }
+              hoverLift={false}
+              borderRadius={24}
+              style={isTablet ? { flex: 1 } : undefined}
+              contentStyle={styles.scoreHeroCard}
+            >
+              <View style={styles.spaceBetween}>
+                <Text style={[styles.eyebrow, { color: colors.textMuted }]}>ĐIỂM TRUNG BÌNH</Text>
+                {summary.trendDelta !== null && summary.trendDelta !== 0 ? (
+                  <View
+                    style={[
+                      styles.trendPill,
+                      {
+                        backgroundColor:
+                          summary.trendDelta > 0 ? colors.successSoft : colors.warningSoft,
+                      },
+                    ]}
+                  >
+                    <Ionicons
+                      name={summary.trendDelta > 0 ? 'trending-up' : 'trending-down'}
+                      size={12}
+                      color={summary.trendDelta > 0 ? colors.success : colors.warning}
+                    />
+                    <Text
+                      style={{
+                        fontSize: 11.5,
+                        fontWeight: '700',
+                        color: summary.trendDelta > 0 ? colors.success : colors.warning,
+                      }}
+                    >
+                      {summary.trendDelta > 0 ? `+${summary.trendDelta}%` : `${summary.trendDelta}%`}
+                    </Text>
+                  </View>
+                ) : summary.totalAttempts > 0 ? (
+                  <View style={[styles.trendPill, { backgroundColor: colors.successSoft }]}>
+                    <Text style={{ fontSize: 11.5, fontWeight: '700', color: colors.success }}>
+                      {summary.avgAcc}%
+                    </Text>
+                  </View>
+                ) : null}
+              </View>
+
+              <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 6 }}>
+                {summary.totalAttempts > 0 ? (
+                  <CountUpText
+                    value={summary.avgScoreNum}
+                    decimals={1}
+                    style={[
+                      styles.bigScore,
+                      {
+                        fontSize: 48,
+                        color:
+                          summary.avgScoreNum >= 8 ? colors.success : colors.text,
+                      },
+                    ]}
+                  />
+                ) : (
+                  <Text style={[styles.bigScore, { fontSize: 48, color: colors.textMuted }]}>
+                    —
+                  </Text>
+                )}
+                <Text style={{ fontSize: 16, fontWeight: '500', color: colors.textMuted }}>/ 10</Text>
+              </View>
+
               <View
                 style={[
-                  styles.trendPill,
-                  {
-                    backgroundColor:
-                      summary.trendDelta > 0 ? colors.successSoft : colors.warningSoft,
-                  },
+                  styles.microMetricsBar,
+                  { borderTopColor: colors.separator },
                 ]}
               >
-                <Ionicons
-                  name={summary.trendDelta > 0 ? 'trending-up' : 'trending-down'}
-                  size={12}
-                  color={summary.trendDelta > 0 ? colors.success : colors.warning}
-                />
-                <Text
-                  style={{
-                    fontSize: 11,
-                    fontWeight: '700',
-                    color: summary.trendDelta > 0 ? colors.success : colors.warning,
-                  }}
-                >
-                  {summary.trendDelta > 0 ? `+${summary.trendDelta}%` : `${summary.trendDelta}%`}
-                </Text>
+                <View style={styles.microStat}>
+                  <CountUpText
+                    value={summary.totalAttempts}
+                    style={[styles.microStatVal, { color: colors.text }]}
+                  />
+                  <Text style={[styles.microStatLbl, { color: colors.textMuted }]}>Lượt</Text>
+                </View>
+                <View style={[styles.microDivider, { backgroundColor: colors.separator }]} />
+                <View style={styles.microStat}>
+                  <CountUpText
+                    value={summary.totalCorrect}
+                    style={[styles.microStatVal, { color: colors.text }]}
+                  />
+                  <Text style={[styles.microStatLbl, { color: colors.textMuted }]}>Đúng</Text>
+                </View>
+                <View style={[styles.microDivider, { backgroundColor: colors.separator }]} />
+                <View style={styles.microStat}>
+                  <Text style={[styles.microStatVal, { color: colors.text }]}>
+                    {formatTotalStudyTime(summary.totalDurationSec)}
+                  </Text>
+                  <Text style={[styles.microStatLbl, { color: colors.textMuted }]}>Thời gian</Text>
+                </View>
               </View>
-            ) : summary.totalAttempts > 0 ? (
-              <View style={[styles.trendPill, { backgroundColor: colors.successSoft }]}>
-                <Text style={{ fontSize: 11, fontWeight: '700', color: colors.success }}>
-                  Chính xác {summary.avgAcc}%
-                </Text>
-              </View>
-            ) : null}
-          </View>
+            </SpotlightCard>
 
-          <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 6 }}>
-            <Text
-              style={[
-                styles.bigScore,
-                {
-                  color:
-                    summary.avgScoreNum >= 8
-                      ? colors.success
-                      : summary.totalAttempts > 0
-                      ? colors.text
-                      : colors.textMuted,
-                },
-              ]}
+            {/* Right: SVG Score Trajectory Graph */}
+            <SpotlightCard
+              colors={colors}
+              accentColor={colors.primary}
+              hoverLift={false}
+              borderRadius={24}
+              style={isTablet ? { flex: 1.45 } : undefined}
+              contentStyle={styles.chartCard}
             >
-              {summary.avgScore}
-            </Text>
-            <Text style={{ fontSize: 16, fontWeight: '500', color: colors.textMuted }}>/ 10</Text>
-          </View>
-
-          <View
-            style={[
-              styles.microMetricsBar,
-              { borderTopColor: colors.separator },
-            ]}
-          >
-            <View style={styles.microStat}>
-              <Text style={[styles.microStatVal, { color: colors.text }]}>
-                {summary.totalAttempts}
-              </Text>
-              <Text style={[styles.microStatLbl, { color: colors.textMuted }]}>Lượt làm</Text>
-            </View>
-            <View style={[styles.microDivider, { backgroundColor: colors.separator }]} />
-            <View style={styles.microStat}>
-              <Text style={[styles.microStatVal, { color: colors.text }]}>
-                {summary.totalCorrect}
-              </Text>
-              <Text style={[styles.microStatLbl, { color: colors.textMuted }]}>Câu đúng</Text>
-            </View>
-            <View style={[styles.microDivider, { backgroundColor: colors.separator }]} />
-            <View style={styles.microStat}>
-              <Text style={[styles.microStatVal, { color: colors.text }]}>
-                {formatTotalStudyTime(summary.totalDurationSec)}
-              </Text>
-              <Text style={[styles.microStatLbl, { color: colors.textMuted }]}>Thời gian</Text>
-            </View>
-          </View>
-        </SpotlightCard>
-
-        {/* Right: SVG Score Trajectory Graph */}
-        <SpotlightCard
-          colors={colors}
-          accentColor={colors.primary}
-          ambientCorner
-          hoverLift={false}
-          style={isTablet ? { flex: 1.45 } : undefined}
-          contentStyle={[
-            styles.chartCard,
-            { borderTopWidth: 1, borderTopColor: topRimHighlight },
-          ]}
-        >
-          <View style={[styles.spaceBetween, { flexWrap: 'wrap', rowGap: 6 }]}>
-            <Text
-              style={[styles.eyebrow, { color: colors.textMuted, flexShrink: 1 }]}
-              numberOfLines={1}
-              adjustsFontSizeToFit
-              minimumFontScale={0.85}
-            >
-              XU HƯỚNG PHONG ĐỘ ({Math.min(12, attempts.length)} LƯỢT GẦN NHẤT)
-            </Text>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexShrink: 0 }}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-                <View style={[styles.legendDot, { backgroundColor: colors.success }]} />
-                <Text style={{ fontSize: 10.5, color: colors.textMuted }}>≥8đ</Text>
+              <View style={[styles.spaceBetween, { flexWrap: 'wrap', rowGap: 6 }]}>
+                <Text style={[styles.eyebrow, { color: colors.textMuted }]}>
+                  PHONG ĐỘ GẦN ĐÂY
+                </Text>
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                    <View style={[styles.legendDot, { backgroundColor: colors.success }]} />
+                    <Text style={{ fontSize: 11, color: colors.textMuted }}>≥8đ</Text>
+                  </View>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                    <View style={[styles.legendDot, { backgroundColor: colors.warning }]} />
+                    <Text style={{ fontSize: 11, color: colors.textMuted }}>5–7.9</Text>
+                  </View>
+                </View>
               </View>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-                <View style={[styles.legendDot, { backgroundColor: colors.warning }]} />
-                <Text style={{ fontSize: 10.5, color: colors.textMuted }}>5–7.9</Text>
-              </View>
-            </View>
+
+              <ScoreTrendChart attempts={attempts} colors={colors} />
+            </SpotlightCard>
           </View>
+          </FadeInSlide>
 
-          <ScoreTrendChart attempts={attempts} colors={colors} />
-        </SpotlightCard>
-      </View>
+          <FadeInSlide delay={55} offsetY={12}>
+            <StudyHeatmapCard attempts={attempts} quizzes={quizzes} colors={colors} />
+          </FadeInSlide>
+          <FadeInSlide delay={100} offsetY={12}>
+            <TagWeaknessCard
+              quizzes={quizzes}
+              colors={colors}
+              onPracticeTag={(tag, qs) => onPracticeTag?.(tag, qs)}
+            />
+          </FadeInSlide>
+        </View>
+      )}
 
-      {/* Main Content Area: Vertical Timeline Journal OR Unified Subject Analytics Panel */}
+      {/* TAB 2 & 3: Ultra-Clean Timeline Journal OR Subject Comparison */}
       {subTab === 'timeline' ? (
         groupedTimeline.length === 0 ? (
           <SpotlightCard
@@ -549,8 +571,13 @@ export function HistoryScreen({
           </SpotlightCard>
         ) : (
           <View style={{ gap: 20 }}>
-            {groupedTimeline.map(group => (
-              <View key={group.dateKey} style={{ gap: 10 }}>
+            {groupedTimeline.map((group, groupIdx) => (
+              <FadeInSlide
+                key={group.dateKey}
+                delay={Math.min(groupIdx, 8) * 35}
+                offsetY={12}
+                style={{ gap: 10 }}
+              >
                 <View style={styles.dateHeaderRow}>
                   <Text style={[styles.dateHeading, { color: colors.textSecondary }]}>
                     {group.label}
@@ -660,7 +687,14 @@ export function HistoryScreen({
                             },
                           ]}
                         >
-                          <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
+                          <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
+                            <Text
+                              style={[styles.timelineTitle, { color: colors.text, fontSize: 15.5 }]}
+                              numberOfLines={1}
+                            >
+                              {att.quizTitle}
+                            </Text>
+
                             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                               <View
                                 style={[
@@ -669,49 +703,36 @@ export function HistoryScreen({
                                 ]}
                               />
                               <Text
-                                style={{ fontSize: 11.5, fontWeight: '600', color: colors.textMuted }}
+                                style={{ fontSize: 12.5, color: colors.textMuted }}
                                 numberOfLines={1}
                               >
-                                {sub?.name || 'Môn học'} ·{' '}
-                                {att.mode === 'exam' ? 'Thi thử' : 'Luyện tập'}
+                                {sub?.name || 'Môn học'} · {att.correctCount}/{att.totalQuestions} đúng
                               </Text>
                             </View>
-
-                            <Text
-                              style={[styles.timelineTitle, { color: colors.text }]}
-                              numberOfLines={1}
-                            >
-                              {att.quizTitle}
-                            </Text>
-
-                            <Text style={{ fontSize: 12, color: colors.textMuted }}>
-                              Đúng {att.correctCount}/{att.totalQuestions} ·{' '}
-                              {formatDuration(att.durationSeconds)}
-                            </Text>
                           </View>
 
-                          {/* Right Score Pill + Delete */}
-                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                            <View style={[styles.scoreTag, { backgroundColor: scoreBg }]}>
+                          {/* Right Clean Score Pill + Delete */}
+                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                            <View
+                              style={[
+                                styles.scoreTag,
+                                {
+                                  backgroundColor: scoreBg,
+                                  paddingHorizontal: 12,
+                                  paddingVertical: 7,
+                                  borderRadius: 12,
+                                },
+                              ]}
+                            >
                               <Text
                                 style={{
-                                  fontSize: 13,
-                                  fontWeight: '700',
+                                  fontSize: 15,
+                                  fontWeight: '800',
                                   color: scoreColor,
                                   fontVariant: ['tabular-nums'],
                                 }}
                               >
-                                {att.scoreTenScale.toFixed(1)}đ
-                              </Text>
-                              <Text
-                                style={{
-                                  fontSize: 10.5,
-                                  fontWeight: '600',
-                                  color: scoreColor,
-                                  fontVariant: ['tabular-nums'],
-                                }}
-                              >
-                                {att.accuracyPercent}%
+                                {att.scoreTenScale.toFixed(1)}
                               </Text>
                             </View>
 
@@ -741,11 +762,11 @@ export function HistoryScreen({
                     );
                   })}
                 </View>
-              </View>
+              </FadeInSlide>
             ))}
           </View>
         )
-      ) : subjectMastery.length === 0 ? (
+      ) : subTab === 'subjects' && subjectMastery.length === 0 ? (
         <SpotlightCard
           colors={colors}
           accentColor={colors.primary}
@@ -756,7 +777,7 @@ export function HistoryScreen({
           </View>
           <Text style={[TYPO.title3, { color: colors.text }]}>Chưa có môn học nào</Text>
         </SpotlightCard>
-      ) : (
+      ) : subTab === 'subjects' ? (
         /* Unified Apple Health Horizontal Comparison Panel */
         <View
           style={[
@@ -809,13 +830,12 @@ export function HistoryScreen({
                     style={[
                       styles.healthIconBox,
                       {
-                        backgroundColor: hexToRgba(subAccent, 0.16),
-                        borderColor: hexToRgba(subAccent, 0.30),
+                        backgroundColor: hexToRgba(subAccent, 0.14),
                       },
                     ]}
                   >
                     <Ionicons
-                      name={resolveSubjectIonicon(item.icon) as keyof typeof Ionicons.glyphMap}
+                      name={resolveSubjectIonicon(item.icon, item.name) as keyof typeof Ionicons.glyphMap}
                       size={19}
                       color={subAccent}
                     />
@@ -848,12 +868,23 @@ export function HistoryScreen({
                       </View>
                     </View>
 
-                    <AnimatedProgressBar
-                      percent={item.pct}
-                      fillColor={subAccent}
-                      trackColor={trackBg}
-                      height={6}
-                    />
+                    <View
+                      style={{
+                        height: 6,
+                        width: '100%',
+                        borderRadius: 999,
+                        backgroundColor: trackBg,
+                        overflow: 'hidden',
+                      }}
+                    >
+                      <GrowingChartBar
+                        percent={item.pct}
+                        color={subAccent}
+                        direction="horizontal"
+                        delay={Math.min(idx, 10) * 45}
+                        borderRadius={999}
+                      />
+                    </View>
 
                     <View style={styles.spaceBetween}>
                       <Text style={{ fontSize: 11.5, color: colors.textMuted }}>
@@ -867,7 +898,7 @@ export function HistoryScreen({
             );
           })}
         </View>
-      )}
+      ) : null}
 
       <ActionSheetModal
         visible={Boolean(confirmDeleteAttempt)}
@@ -1008,7 +1039,6 @@ const styles = StyleSheet.create({
   },
   timelineSurface: {
     borderRadius: 22,
-    borderWidth: 1,
     overflow: 'hidden',
   },
   timelineRow: {
@@ -1094,7 +1124,6 @@ const styles = StyleSheet.create({
     width: 40,
     height: 40,
     borderRadius: 13,
-    borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },

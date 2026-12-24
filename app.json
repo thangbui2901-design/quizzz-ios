@@ -11,7 +11,7 @@
     "splash": {
       "image": "./assets/icon.png",
       "resizeMode": "contain",
-      "backgroundColor": "#FCF8F0"
+      "backgroundColor": "#FEF7E8"
     },
     "ios": {
       "supportsTablet": true,
@@ -37,6 +37,7 @@
     },
     "web": {
       "bundler": "metro",
+      "favicon": "./assets/icon.png",
       "name": "Quizzz",
       "shortName": "Quizzz",
       "display": "standalone",

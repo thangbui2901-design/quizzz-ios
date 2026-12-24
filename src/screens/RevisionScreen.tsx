@@ -16,10 +16,17 @@ import {
   AppColors,
   TYPO,
   hexToRgba,
+  resolveSubjectIonicon,
   softShadow,
   useResponsive,
 } from '../theme/theme';
 import { HoverPillButton } from '../components/LuxuryPrimitives';
+import {
+  FadeInSlide,
+  CountUpText,
+  LivePulseDot,
+  GrowingChartBar,
+} from '../components/AnimatedPrimitives';
 import { AppTopBar } from '../components/AppTopBar';
 import { generateId } from '../utils/parser';
 import { computeSrsPriority, isQuestionDueForSrs } from '../utils/spacedRepetition';
@@ -30,6 +37,7 @@ interface RevisionScreenProps {
   subjects: Subject[];
   colors: AppColors;
   onStartRevisionQuiz: (quiz: Quiz, qs: Question[]) => void;
+  onStartFlashcards?: (title: string, qs: Question[]) => void;
   onOpenSpotlight: () => void;
   onToggleThemeRipple: (origin?: { x?: number; y?: number }) => void;
   onOpenScanQR: () => void;
@@ -49,11 +57,13 @@ export function RevisionScreen({
   subjects,
   colors,
   onStartRevisionQuiz,
+  onStartFlashcards,
   onOpenSpotlight,
   onToggleThemeRipple,
   onOpenScanQR,
 }: RevisionScreenProps) {
-  const { isTablet } = useResponsive();
+  const { isTablet, width: viewportWidth } = useResponsive();
+  const hasDesktopSidebar = viewportWidth >= 960;
   const insets = useSafeAreaInsets();
   const [activeFilter, setActiveFilter] = useState<TriageFilter>('ALL');
 
@@ -191,9 +201,9 @@ export function RevisionScreen({
       contentContainerStyle={[
         styles.container,
         {
-          paddingTop: insets.top + 14,
-          paddingBottom: Math.max(insets.bottom + 124, 142),
-          paddingHorizontal: isTablet ? 36 : 18,
+          paddingTop: insets.top + (hasDesktopSidebar ? 26 : 14),
+          paddingBottom: hasDesktopSidebar ? 52 : Math.max(insets.bottom + 116, 134),
+          paddingHorizontal: isTablet ? 40 : 18,
           maxWidth: 1040,
           alignSelf: 'center',
           width: '100%',
@@ -203,33 +213,42 @@ export function RevisionScreen({
     >
       {/* Top Bar */}
       <View style={styles.headerBlock}>
-        <AppTopBar
-          colors={colors}
-          onOpenSpotlight={onOpenSpotlight}
-          onToggleThemeRipple={onToggleThemeRipple}
-          onOpenScanQR={onOpenScanQR}
-        />
+        {!hasDesktopSidebar && (
+          <AppTopBar
+            colors={colors}
+            onOpenSpotlight={onOpenSpotlight}
+            onToggleThemeRipple={onToggleThemeRipple}
+            onOpenScanQR={onOpenScanQR}
+          />
+        )}
 
-        {/* Single Full-Width Editorial Urgent Triage Banner (Zero 3-box repetition!) */}
+        {/* WOW Visual Focus Hero Card */}
+        <FadeInSlide delay={0} offsetY={12}>
         <View
           style={[
             styles.triageBanner,
             {
               backgroundColor: colors.card,
-              borderColor: hexToRgba(heroTint, colors.isDark ? 0.28 : 0.22),
-              borderTopColor: topRimHighlight,
+              padding: isTablet ? 28 : 22,
             },
-            softShadow(colors.isDark, 'md'),
+            Platform.OS === 'web'
+              ? ({
+                  boxShadow: colors.isDark
+                    ? '0 10px 30px -8px rgba(0,0,0,0.55)'
+                    : '0 10px 30px -10px rgba(15,23,42,0.08)',
+                } as unknown as ViewStyle)
+              : softShadow(colors.isDark, 'md'),
           ]}
         >
           <LinearGradient
+            pointerEvents="none"
             colors={[
-              hexToRgba(heroTint, colors.isDark ? 0.20 : 0.12),
-              'transparent',
+              hexToRgba(heroTint, colors.isDark ? 0.16 : 0.09),
+              hexToRgba(heroTint, 0),
             ]}
             start={{ x: 0, y: 0 }}
-            end={{ x: 0.85, y: 1 }}
-            style={styles.absFill}
+            end={{ x: 0.9, y: 0.9 }}
+            style={StyleSheet.absoluteFill}
           />
 
           <View
@@ -238,69 +257,117 @@ export function RevisionScreen({
               !isTablet && { flexDirection: 'column', alignItems: 'flex-start' },
             ]}
           >
-            <View style={{ flex: 1, gap: 8 }}>
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
-                <Ionicons
-                  name={hasDue ? 'flame' : 'checkmark-done-circle'}
-                  size={15}
-                  color={heroTint}
+            <View style={{ flex: 1, gap: 10 }}>
+              <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 12 }}>
+                <CountUpText
+                  value={summary.totalDue}
+                  style={{
+                    fontSize: isTablet ? 48 : 40,
+                    fontWeight: '800',
+                    letterSpacing: -1.8,
+                    color: hasDue ? colors.text : colors.success,
+                    lineHeight: isTablet ? 52 : 44,
+                  }}
                 />
-                <Text style={[styles.triageEyebrow, { color: heroTint }]}>
-                  {hasDue ? 'HÀNG ĐỢI CẦN CỦNG CỐ' : 'SẠCH BÓNG CÂU SAI'}
-                </Text>
-              </View>
-
-              <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 8, flexWrap: 'wrap' }}>
-                <Text style={[styles.triageBigNumber, { color: colors.text }]}>
-                  {summary.totalDue}
-                </Text>
-                <Text style={{ fontSize: 16, fontWeight: '500', color: colors.textSecondary }}>
-                  {hasDue ? 'câu đang chờ ôn lại' : 'câu tồn đọng — bạn làm rất tốt!'}
-                </Text>
+                <View style={{ gap: 2 }}>
+                  <Text style={{ fontSize: 18, fontWeight: '700', color: colors.text, letterSpacing: -0.3 }}>
+                    {hasDue ? 'Câu cần ôn' : 'Sạch câu sai'}
+                  </Text>
+                  <Text style={{ fontSize: 13.5, color: colors.textSecondary }}>
+                    {hasDue
+                      ? `${summary.totalHighRisk} hay sai · ${summary.totalBookmarked} đánh dấu`
+                      : 'Bạn đã làm chủ toàn bộ câu hỏi'}
+                  </Text>
+                </View>
               </View>
 
               {hasDue && (
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-                  <View style={[styles.inlineStatChip, { backgroundColor: colors.dangerSoft }]}>
-                    <Ionicons name="flame" size={12} color={colors.danger} />
-                    <Text style={{ fontSize: 11.5, fontWeight: '600', color: colors.danger }}>
-                      {summary.totalHighRisk} hay sai
-                    </Text>
-                  </View>
-                  <View style={[styles.inlineStatChip, { backgroundColor: colors.warningSoft }]}>
-                    <Ionicons name="bookmark" size={11} color={colors.warning} />
-                    <Text style={{ fontSize: 11.5, fontWeight: '600', color: colors.warning }}>
-                      {summary.totalBookmarked} đánh dấu
-                    </Text>
-                  </View>
+                <View
+                  style={{
+                    height: 6,
+                    borderRadius: 999,
+                    backgroundColor: colors.cardAlt,
+                    overflow: 'hidden',
+                    flexDirection: 'row',
+                    maxWidth: 320,
+                  }}
+                >
+                  <GrowingChartBar
+                    percent={
+                      summary.totalDue > 0
+                        ? Math.round((summary.totalHighRisk / summary.totalDue) * 100)
+                        : 0
+                    }
+                    color={colors.danger}
+                    direction="horizontal"
+                    delay={60}
+                    borderRadius={0}
+                  />
+                  <GrowingChartBar
+                    percent={
+                      summary.totalDue > 0
+                        ? Math.round((summary.totalBookmarked / summary.totalDue) * 100)
+                        : 0
+                    }
+                    color={colors.warning}
+                    direction="horizontal"
+                    delay={140}
+                    borderRadius={0}
+                  />
                 </View>
               )}
             </View>
 
             {hasDue && (
-              <HoverPillButton
-                colors={colors}
-                variant="primary"
-                onPress={() =>
-                  launchCombinedRevision(
-                    revisionGroups,
-                    'Ôn tập trung câu sai',
-                    revisionGroups[0].quiz.subjectId
-                  )
-                }
-                contentStyle={[
-                  styles.triageCtaBtn,
-                  { backgroundColor: colors.danger },
-                ]}
-              >
-                <Ionicons name="play" size={14} color="#FFFFFF" />
-                <Text style={{ fontSize: 13.5, fontWeight: '700', color: '#FFFFFF' }}>
-                  Ôn tất cả ({summary.totalDue})
-                </Text>
-              </HoverPillButton>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                {onStartFlashcards && (
+                  <HoverPillButton
+                    colors={colors}
+                    variant="subtle"
+                    onPress={() => {
+                      const allDue = revisionGroups.flatMap(({ quiz, savedQs }) =>
+                        savedQs.map(q => ({ ...q, sourceQuizId: quiz.id }))
+                      );
+                      onStartFlashcards('Ôn nhanh SRS', allDue);
+                    }}
+                    contentStyle={{
+                      paddingHorizontal: 16,
+                      height: 44,
+                      gap: 7,
+                      backgroundColor: colors.cardAlt,
+                    }}
+                  >
+                    <Ionicons name="albums-outline" size={16} color={colors.text} />
+                    <Text style={{ fontSize: 14, fontWeight: '600', color: colors.text }}>
+                      Flashcard
+                    </Text>
+                  </HoverPillButton>
+                )}
+                <HoverPillButton
+                  colors={colors}
+                  variant="primary"
+                  onPress={() =>
+                    launchCombinedRevision(
+                      revisionGroups,
+                      'Ôn tập trung câu sai',
+                      revisionGroups[0].quiz.subjectId
+                    )
+                  }
+                  contentStyle={[
+                    styles.triageCtaBtn,
+                    { backgroundColor: colors.danger, height: 44, paddingHorizontal: 20 },
+                  ]}
+                >
+                  <Ionicons name="play" size={14} color="#FFFFFF" />
+                  <Text style={{ fontSize: 14, fontWeight: '700', color: '#FFFFFF' }}>
+                    Ôn ngay
+                  </Text>
+                </HoverPillButton>
+              </View>
             )}
           </View>
         </View>
+        </FadeInSlide>
       </View>
 
       {/* Clean Triage Filter Pills */}
@@ -364,23 +431,43 @@ export function RevisionScreen({
           </Text>
         </View>
       ) : (
-        <View style={{ gap: 20 }}>
-          {subjectSections.map(({ subject, items, totalQs }) => {
+        <View style={{ gap: 22 }}>
+          {subjectSections.map(({ subject, items, totalQs }, sectionIdx) => {
             const subAccent = subject?.color || colors.primary;
+            const subIcon = resolveSubjectIonicon(
+              subject?.icon,
+              subject?.name
+            ) as keyof typeof Ionicons.glyphMap;
             return (
-              <View key={subject?.id || 'other'} style={{ gap: 10 }}>
-                {/* Clean Subject Section Header */}
+              <FadeInSlide
+                key={subject?.id || 'other'}
+                delay={Math.min(sectionIdx, 8) * 42}
+                offsetY={12}
+                style={{ gap: 10 }}
+              >
+                {/* Clean Visual Subject Header */}
                 <View style={styles.sectionHeaderRow}>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}>
-                    <View style={[styles.sectionDot, { backgroundColor: subAccent }]} />
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}>
+                    <View
+                      style={{
+                        width: 30,
+                        height: 30,
+                        borderRadius: 9,
+                        backgroundColor: hexToRgba(subAccent, colors.isDark ? 0.22 : 0.14),
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                      }}
+                    >
+                      <Ionicons name={subIcon} size={15} color={subAccent} />
+                    </View>
                     <Text
-                      style={{ fontSize: 16, fontWeight: '700', color: colors.text }}
+                      style={{ fontSize: 17, fontWeight: '700', color: colors.text, letterSpacing: -0.25 }}
                       numberOfLines={1}
                     >
                       {subject?.name || 'Môn học khác'}
                     </Text>
-                    <Text style={{ fontSize: 12.5, fontWeight: '600', color: colors.textMuted }}>
-                      ({totalQs} câu)
+                    <Text style={{ fontSize: 13, fontWeight: '600', color: colors.textMuted }}>
+                      {totalQs} câu
                     </Text>
                   </View>
 
@@ -406,7 +493,7 @@ export function RevisionScreen({
                           : undefined,
                       ]}
                     >
-                      <Text style={{ fontSize: 12.5, fontWeight: '600', color: subAccent }}>
+                      <Text style={{ fontSize: 13, fontWeight: '600', color: subAccent }}>
                         Ôn cả môn
                       </Text>
                       <Ionicons name="chevron-forward" size={14} color={subAccent} />
@@ -414,21 +501,18 @@ export function RevisionScreen({
                   )}
                 </View>
 
-                {/* Grouped Inbox Queue Surface with Severity Left Accent Stripes */}
+                {/* Ultra-Clean Scannable Queue Surface (Zero text clutter!) */}
                 <View
                   style={[
                     styles.queueSurface,
                     {
                       backgroundColor: colors.card,
-                      borderColor: colors.border,
-                      borderTopColor: topRimHighlight,
                     },
                     softShadow(colors.isDark, 'sm'),
                   ]}
                 >
                   {items.map(({ quiz, savedQs }, idx) => {
                     const highRiskCount = savedQs.filter(q => (q.wrongStreak || 0) > 0).length;
-                    const topMissed = savedQs[0];
                     const severityColor = highRiskCount > 0 ? colors.danger : colors.warning;
 
                     return (
@@ -450,6 +534,7 @@ export function RevisionScreen({
                             const hovered = Boolean((state as { hovered?: boolean }).hovered);
                             return [
                               styles.queueRow,
+                              { paddingVertical: 15, paddingHorizontal: 18 },
                               hovered && {
                                 backgroundColor: colors.isDark
                                   ? 'rgba(255,255,255,0.035)'
@@ -465,75 +550,41 @@ export function RevisionScreen({
                             ];
                           }}
                         >
-                          {/* 3px Severity Stripe */}
-                          <View
-                            style={[
-                              styles.severityBar,
-                              { backgroundColor: severityColor },
-                            ]}
+                          <LivePulseDot
+                            color={severityColor}
+                            size={8}
+                            active={highRiskCount > 0}
                           />
 
-                          <View style={{ flex: 1, minWidth: 0, gap: 4 }}>
-                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                              <Text
-                                style={{
-                                  fontSize: 14.5,
-                                  fontWeight: '600',
-                                  color: colors.text,
-                                  flex: 1,
-                                }}
-                                numberOfLines={1}
-                              >
-                                {quiz.title}
-                              </Text>
-                            </View>
+                          <Text
+                            style={{
+                              fontSize: 15,
+                              fontWeight: '600',
+                              color: colors.text,
+                              flex: 1,
+                              letterSpacing: -0.15,
+                            }}
+                            numberOfLines={1}
+                          >
+                            {quiz.title}
+                          </Text>
 
-                            {topMissed?.content ? (
-                              <Text
-                                style={{ fontSize: 12, color: colors.textMuted }}
-                                numberOfLines={1}
-                              >
-                                Câu nổi bật: {topMissed.content.replace(/\s+/g, ' ').trim()}
-                              </Text>
-                            ) : null}
-
-                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                              {highRiskCount > 0 && (
-                                <Text
-                                  style={{
-                                    fontSize: 11.5,
-                                    fontWeight: '600',
-                                    color: colors.danger,
-                                  }}
-                                >
-                                  {highRiskCount} câu hay sai
-                                </Text>
-                              )}
-                              {savedQs.length - highRiskCount > 0 && (
-                                <Text style={{ fontSize: 11.5, color: colors.textMuted }}>
-                                  {highRiskCount > 0 ? '· ' : ''}
-                                  {savedQs.length - highRiskCount} đánh dấu
-                                </Text>
-                              )}
-                            </View>
-                          </View>
-
-                          {/* Calm Right Action Pill */}
                           <View
                             style={[
                               styles.queuePlayPill,
                               {
                                 backgroundColor: hexToRgba(
                                   severityColor,
-                                  colors.isDark ? 0.18 : 0.12
+                                  colors.isDark ? 0.18 : 0.11
                                 ),
+                                paddingHorizontal: 12,
+                                paddingVertical: 6,
                               },
                             ]}
                           >
-                            <Ionicons name="play" size={11} color={severityColor} />
                             <Text
                               style={{
-                                fontSize: 12,
+                                fontSize: 12.5,
                                 fontWeight: '700',
                                 color: severityColor,
                                 fontVariant: ['tabular-nums'],
@@ -541,13 +592,14 @@ export function RevisionScreen({
                             >
                               {savedQs.length} câu
                             </Text>
+                            <Ionicons name="chevron-forward" size={13} color={severityColor} />
                           </View>
                         </Pressable>
                       </React.Fragment>
                     );
                   })}
                 </View>
-              </View>
+              </FadeInSlide>
             );
           })}
         </View>
@@ -568,7 +620,6 @@ const styles = StyleSheet.create({
   headerBlock: { gap: 16 },
   triageBanner: {
     borderRadius: 24,
-    borderWidth: 1,
     padding: 22,
     overflow: 'hidden',
   },
@@ -606,7 +657,6 @@ const styles = StyleSheet.create({
   filterChip: { paddingHorizontal: 14, height: 34 },
   emptyZenBox: {
     borderRadius: 24,
-    borderWidth: 1,
     padding: 40,
     alignItems: 'center',
     gap: 10,
@@ -631,7 +681,6 @@ const styles = StyleSheet.create({
   },
   queueSurface: {
     borderRadius: 20,
-    borderWidth: 1,
     overflow: 'hidden',
   },
   queueDivider: {

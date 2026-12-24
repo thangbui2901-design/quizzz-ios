@@ -40,7 +40,7 @@ export const AppTopBar = React.memo(function AppTopBar({
     <View style={styles.topBar}>
       {/* Left Zone: Quizzz Brand Mark */}
       <View style={styles.brandZone}>
-        <BrandLogo size={32} withShadow={false} variant={colors.isWarm ? 'warm' : 'default'} />
+        <BrandLogo size={34} withShadow={false} dockTarget variant={colors.isWarm ? 'warm' : 'default'} />
         <Text style={[styles.brandWordmark, { color: colors.text }]}>Quizzz</Text>
       </View>
 
@@ -50,7 +50,7 @@ export const AppTopBar = React.memo(function AppTopBar({
           <View
             style={[
               styles.utilityCapsule,
-              { backgroundColor: colors.card, borderWidth: 1, borderColor: rimColor },
+              { backgroundColor: colors.card },
             ]}
           >
             <HoverPillButton
@@ -84,7 +84,6 @@ export const AppTopBar = React.memo(function AppTopBar({
             onPress={() => onOpenScanQR()}
             contentStyle={[
               styles.mobileQrBtn,
-              { borderWidth: 1, borderColor: rimColor } as ViewStyle,
             ]}
           >
             <Ionicons name="qr-code-outline" size={17} color={colors.textSecondary} />

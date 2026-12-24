@@ -128,10 +128,9 @@ export function SubjectEditorModal({
         style={[
           styles.overlay,
           {
-            backgroundColor:
-              Platform.OS === 'web'
-                ? hexToRgba(colors.bg, colors.isDark ? 0.42 : 0.28)
-                : hexToRgba(colors.bg, colors.isDark ? 0.28 : 0.18),
+            backgroundColor: colors.isDark
+              ? 'rgba(0, 0, 0, 0.54)'
+              : 'rgba(15, 23, 42, 0.26)',
           },
           webBlur,
         ]}
@@ -149,22 +148,41 @@ export function SubjectEditorModal({
               opacity: opacityAnim,
               transform: [{ scale: scaleAnim }],
             },
-            softShadow(colors.isDark, 'lg'),
+            Platform.OS === 'web'
+              ? ({
+                  boxShadow: colors.isDark
+                    ? '0 28px 70px -14px rgba(0,0,0,0.82)'
+                    : '0 28px 70px -18px rgba(15,23,42,0.22)',
+                } as unknown as ViewStyle)
+              : softShadow(colors.isDark, 'lg'),
           ]}
         >
           {/* Header */}
           <View style={styles.header}>
-            <Text style={[TYPO.title3, { color: colors.text, fontSize: 18 }]}>
+            <Text style={{ fontSize: 18, fontWeight: '700', color: colors.text, letterSpacing: -0.35 }}>
               {isEditing ? 'Chỉnh sửa môn học' : 'Tạo môn học mới'}
             </Text>
-            <HoverPillButton
-              colors={colors}
-              variant="subtle"
-              onPress={onClose}
-              contentStyle={{ width: 32, height: 32 }}
+            <Pressable
+              onPress={() => {
+                haptics.playSelect();
+                onClose();
+              }}
+              hitSlop={8}
+              style={({ pressed }) => [
+                {
+                  width: 32,
+                  height: 32,
+                  borderRadius: 16,
+                  backgroundColor: colors.cardAlt,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  opacity: pressed ? 0.65 : 1,
+                },
+                Platform.OS === 'web' ? ({ cursor: 'pointer' } as unknown as ViewStyle) : undefined,
+              ]}
             >
               <Ionicons name="close" size={16} color={colors.textSecondary} />
-            </HoverPillButton>
+            </Pressable>
           </View>
 
           {/* Live Subject Preview Banner */}
@@ -186,7 +204,7 @@ export function SubjectEditorModal({
               ]}
             >
               <Ionicons
-                name={resolveSubjectIonicon(icon) as keyof typeof Ionicons.glyphMap}
+                name={resolveSubjectIonicon(icon, name) as keyof typeof Ionicons.glyphMap}
                 size={24}
                 color="#FFFFFF"
               />
@@ -342,32 +360,53 @@ export function SubjectEditorModal({
             </View>
           </View>
 
-          {/* Footer Actions */}
+          {/* Crisp Rounded Footer Actions */}
           <View style={styles.footer}>
-            <HoverPillButton
-              colors={colors}
-              variant="subtle"
-              onPress={onClose}
-              contentStyle={styles.footerBtn}
-            >
-              <Text style={{ fontSize: 13.5, fontWeight: '600', color: colors.textSecondary }}>
-                Hủy
-              </Text>
-            </HoverPillButton>
-            <HoverPillButton
-              colors={colors}
-              variant="primary"
-              onPress={onSave}
-              contentStyle={[
-                styles.footerPrimaryBtn,
-                { backgroundColor: color, opacity: canSave ? 1 : 0.65 },
+            <Pressable
+              onPress={() => {
+                haptics.playSelect();
+                onClose();
+              }}
+              style={({ pressed }) => [
+                {
+                  height: 44,
+                  paddingHorizontal: 18,
+                  borderRadius: 14,
+                  backgroundColor: colors.cardAlt,
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  opacity: pressed ? 0.72 : 1,
+                },
+                Platform.OS === 'web' ? ({ cursor: 'pointer' } as unknown as ViewStyle) : undefined,
               ]}
             >
-              <Ionicons name={isEditing ? 'checkmark' : 'add'} size={16} color="#FFFFFF" />
-              <Text style={{ fontSize: 13.5, fontWeight: '600', color: '#FFFFFF' }}>
-                {isEditing ? 'Lưu thay đổi' : 'Tạo môn'}
+              <Text style={{ fontSize: 14, fontWeight: '600', color: colors.textSecondary }}>
+                Hủy
               </Text>
-            </HoverPillButton>
+            </Pressable>
+            <Pressable
+              onPress={onSave}
+              style={({ pressed }) => [
+                {
+                  flex: 1,
+                  height: 44,
+                  paddingHorizontal: 20,
+                  borderRadius: 14,
+                  backgroundColor: color,
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 6,
+                  opacity: !canSave ? 0.55 : pressed ? 0.85 : 1,
+                },
+                Platform.OS === 'web' ? ({ cursor: 'pointer' } as unknown as ViewStyle) : undefined,
+              ]}
+            >
+              <Ionicons name={isEditing ? 'checkmark' : 'add'} size={17} color="#FFFFFF" />
+              <Text style={{ fontSize: 14, fontWeight: '700', color: '#FFFFFF' }}>
+                {isEditing ? 'Lưu thay đổi' : 'Tạo môn học'}
+              </Text>
+            </Pressable>
           </View>
         </Animated.View>
       </View>
@@ -429,7 +468,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     borderRadius: 15,
-    borderWidth: 1.5,
     paddingHorizontal: 14,
     height: 46,
     gap: 8,
@@ -456,7 +494,6 @@ const styles = StyleSheet.create({
     width: '18.4%',
     height: 46,
     borderRadius: 14,
-    borderWidth: 1.5,
     alignItems: 'center',
     justifyContent: 'center',
   },

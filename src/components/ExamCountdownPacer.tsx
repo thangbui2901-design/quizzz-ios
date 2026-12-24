@@ -634,54 +634,81 @@ export function ExamScheduleModal({
             </View>
           </View>
 
-          {/* Footer */}
+          {/* Crisp Rounded Footer */}
           <View style={styles.spaceBetween}>
             {dateValue ? (
-              <HoverPillButton
-                colors={colors}
-                variant="subtle"
+              <Pressable
                 onPress={() => {
                   haptics.playSelect();
                   onChangeDate('');
                 }}
-                contentStyle={{
-                  paddingHorizontal: 13,
-                  height: 38,
-                  backgroundColor: colors.dangerSoft,
-                  gap: 5,
-                }}
+                style={({ pressed }) => [
+                  {
+                    height: 42,
+                    paddingHorizontal: 14,
+                    borderRadius: 13,
+                    backgroundColor: colors.dangerSoft,
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 6,
+                    opacity: pressed ? 0.72 : 1,
+                  },
+                  Platform.OS === 'web' ? ({ cursor: 'pointer' } as unknown as ViewStyle) : undefined,
+                ]}
               >
                 <Ionicons name="trash-outline" size={14} color={colors.danger} />
-                <Text style={{ fontSize: 12.5, fontWeight: '600', color: colors.danger }}>
+                <Text style={{ fontSize: 13, fontWeight: '600', color: colors.danger }}>
                   Xóa lịch
                 </Text>
-              </HoverPillButton>
+              </Pressable>
             ) : (
               <View />
             )}
 
-            <View style={styles.rowCenter}>
-              <HoverPillButton
-                colors={colors}
-                variant="subtle"
-                onPress={onClose}
-                contentStyle={{ paddingHorizontal: 16, height: 38 }}
+            <View style={[styles.rowCenter, { gap: 8 }]}>
+              <Pressable
+                onPress={() => {
+                  haptics.playSelect();
+                  onClose();
+                }}
+                style={({ pressed }) => [
+                  {
+                    height: 42,
+                    paddingHorizontal: 16,
+                    borderRadius: 13,
+                    backgroundColor: colors.cardAlt,
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    opacity: pressed ? 0.72 : 1,
+                  },
+                  Platform.OS === 'web' ? ({ cursor: 'pointer' } as unknown as ViewStyle) : undefined,
+                ]}
               >
-                <Text style={{ fontSize: 13, fontWeight: '600', color: colors.textSecondary }}>
+                <Text style={{ fontSize: 13.5, fontWeight: '600', color: colors.textSecondary }}>
                   Hủy
                 </Text>
-              </HoverPillButton>
-              <HoverPillButton
-                colors={colors}
-                variant="primary"
+              </Pressable>
+              <Pressable
                 onPress={onSave}
-                contentStyle={{ paddingHorizontal: 18, height: 38, gap: 5, backgroundColor: accent }}
+                style={({ pressed }) => [
+                  {
+                    height: 42,
+                    paddingHorizontal: 20,
+                    borderRadius: 13,
+                    backgroundColor: accent,
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 6,
+                    opacity: pressed ? 0.85 : 1,
+                  },
+                  Platform.OS === 'web' ? ({ cursor: 'pointer' } as unknown as ViewStyle) : undefined,
+                ]}
               >
-                <Ionicons name="checkmark" size={15} color="#FFFFFF" />
-                <Text style={{ fontSize: 13, fontWeight: '600', color: '#FFFFFF' }}>
+                <Ionicons name="checkmark" size={16} color="#FFFFFF" />
+                <Text style={{ fontSize: 13.5, fontWeight: '700', color: '#FFFFFF' }}>
                   {dateValue ? 'Lưu lịch' : 'Gỡ lịch'}
                 </Text>
-              </HoverPillButton>
+              </Pressable>
             </View>
           </View>
         </Animated.View>
@@ -1267,7 +1294,6 @@ const styles = StyleSheet.create({
     flex: 1,
     height: 34,
     borderRadius: 999,
-    borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },

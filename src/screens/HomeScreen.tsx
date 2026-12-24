@@ -11,11 +11,13 @@ import {
   ViewStyle,
 } from 'react-native';
 import Svg, { Circle, Defs, LinearGradient as SvgLinearGradient, Stop } from 'react-native-svg';
+import { LinearGradient } from 'expo-linear-gradient';
 import Ionicons from '../components/AppIcon';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Subject, Quiz, Question, QuizAttempt, AppSettings, ExamDraft } from '../types';
 import {
   AppColors,
+  EDITORIAL_SERIF,
   SUBJECT_COLORS,
   TYPO,
   hexToRgba,
@@ -23,6 +25,11 @@ import {
   softShadow,
   useResponsive,
 } from '../theme/theme';
+import {
+  AnimatedProgressBar,
+  LivePulseDot,
+  AnimatedGoalHalo,
+} from '../components/AnimatedPrimitives';
 import {
   ExamScheduleModal,
   computeSubjectKpiStats,
@@ -68,6 +75,7 @@ interface HomeScreenProps {
     isCustomMix: boolean
   ) => void;
   onOpenRevision?: () => void;
+  onOpenQuickImport?: () => void;
   onOpenScanQR: () => void;
   onOpenSpotlight: () => void;
   onToggleThemeRipple: (origin?: { x?: number; y?: number }) => void;
@@ -106,6 +114,7 @@ function GradientActivityRing({
   secondaryColor,
   trackColor,
   textColor,
+  showLabel = true,
 }: {
   percent: number;
   size?: number;
@@ -114,11 +123,16 @@ function GradientActivityRing({
   secondaryColor: string;
   trackColor: string;
   textColor: string;
+  showLabel?: boolean;
 }) {
   const radius = (size - strokeWidth) / 2;
   const circumference = 2 * Math.PI * radius;
   const clamped = Math.max(0, Math.min(100, percent));
   const progressAnim = useRef(new Animated.Value(0)).current;
+  const gradId = useMemo(
+    () => `ringGrad_${size}_${primaryColor.replace(/[^a-zA-Z0-9]/g, '')}`,
+    [size, primaryColor]
+  );
 
   useEffect(() => {
     Animated.timing(progressAnim, {
@@ -148,7 +162,7 @@ function GradientActivityRing({
       />
       <Svg width={size} height={size} style={{ transform: [{ rotate: '-90deg' }] }}>
         <Defs>
-          <SvgLinearGradient id="ringGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+          <SvgLinearGradient id={gradId} x1="0%" y1="0%" x2="100%" y2="100%">
             <Stop offset="0%" stopColor={primaryColor} />
             <Stop offset="100%" stopColor={secondaryColor} />
           </SvgLinearGradient>
@@ -166,7 +180,7 @@ function GradientActivityRing({
             cx={size / 2}
             cy={size / 2}
             r={radius}
-            stroke="url(#ringGrad)"
+            stroke={`url(#${gradId})`}
             strokeWidth={strokeWidth}
             strokeDasharray={`${circumference} ${circumference}`}
             strokeDashoffset={circumference * (1 - clamped / 100)}
@@ -178,7 +192,7 @@ function GradientActivityRing({
             cx={size / 2}
             cy={size / 2}
             r={radius}
-            stroke="url(#ringGrad)"
+            stroke={`url(#${gradId})`}
             strokeWidth={strokeWidth}
             strokeDasharray={`${circumference} ${circumference}`}
             strokeDashoffset={animatedOffset}
@@ -187,18 +201,36 @@ function GradientActivityRing({
           />
         )}
       </Svg>
-      <Text
-        style={{
-          position: 'absolute',
-          fontSize: 16.5,
-          fontWeight: '700',
-          color: textColor,
-          fontVariant: ['tabular-nums'],
-          letterSpacing: -0.4,
-        }}
-      >
-        {clamped}%
-      </Text>
+      {showLabel ? (
+        <Text
+          style={{
+            position: 'absolute',
+            fontSize: 16.5,
+            fontWeight: '700',
+            color: textColor,
+            fontVariant: ['tabular-nums'],
+            letterSpacing: -0.4,
+          }}
+        >
+          {clamped}%
+        </Text>
+      ) : clamped >= 100 ? (
+        <View style={{ position: 'absolute' }}>
+          <Ionicons name="checkmark" size={Math.round(size * 0.42)} color={primaryColor} />
+        </View>
+      ) : (
+        <Text
+          style={{
+            position: 'absolute',
+            fontSize: 9.5,
+            fontWeight: '700',
+            color: textColor,
+            fontVariant: ['tabular-nums'],
+          }}
+        >
+          {clamped}%
+        </Text>
+      )}
     </View>
   );
 }
@@ -295,12 +327,14 @@ export function HomeScreen({
   onUpdateSubjectExamDate,
   onStartKpiSession,
   onOpenRevision,
+  onOpenQuickImport,
   onOpenScanQR,
   onOpenSpotlight,
   onToggleThemeRipple,
   showToast,
 }: HomeScreenProps) {
-  const { isTablet, isLargeTablet } = useResponsive();
+  const { isTablet, isLargeTablet, width: viewportWidth } = useResponsive();
+  const hasDesktopSidebar = viewportWidth >= 960;
   const insets = useSafeAreaInsets();
   const [modalOpen, setModalOpen] = useState(false);
   const [editingSubject, setEditingSubject] = useState<Subject | null>(null);
@@ -309,6 +343,7 @@ export function HomeScreen({
   const [colorInput, setColorInput] = useState(SUBJECT_COLORS[0]);
   const [actionSubject, setActionSubject] = useState<Subject | null>(null);
   const [confirmDeleteSubject, setConfirmDeleteSubject] = useState<Subject | null>(null);
+  const [gridWidth, setGridWidth] = useState(0);
 
   const [scheduleModal, setScheduleModal] = useState<{
     open: boolean;
@@ -576,21 +611,37 @@ export function HomeScreen({
     showToast(editingSubject ? 'Đã cập nhật môn học' : 'Đã tạo môn học mới');
   };
 
-  const bookWidth = isLargeTablet ? '23.4%' : isTablet ? '31.5%' : '47.2%';
-  const subtlePillBg = colors.isDark ? 'rgba(255,255,255,0.06)' : 'rgba(15,23,42,0.05)';
-  const ringTrack = colors.isDark ? 'rgba(255,255,255,0.08)' : 'rgba(15,23,42,0.07)';
-  const topRimHighlight = colors.isDark
-    ? 'rgba(255, 255, 255, 0.11)'
-    : 'rgba(255, 255, 255, 0.85)';
+  const gridGap = isTablet ? 18 : 14;
+  const horizontalPad = isTablet ? 40 : 18;
+  const fallbackGridWidth = Math.max(
+    300,
+    Math.min(viewportWidth - (hasDesktopSidebar ? 286 : 0), 1160) - horizontalPad * 2
+  );
+  const effectiveGridWidth = gridWidth > 0 ? gridWidth : fallbackGridWidth;
+  const gridCols = effectiveGridWidth >= 820 ? 4 : effectiveGridWidth >= 520 ? 3 : 2;
+  const bookWidth = Math.max(
+    142,
+    Math.floor((effectiveGridWidth - 2 - gridGap * (gridCols - 1)) / gridCols)
+  );
+  const ringTrack = colors.isDark ? 'rgba(255,255,255,0.09)' : 'rgba(15,23,42,0.08)';
+  const goalReached = stats.goalPercent >= 100;
+  const ringPrimary = goalReached ? '#10B981' : colors.primary;
+  const ringSecondary = goalReached ? '#34D399' : '#A78BFA';
 
-  const heroSubtitle =
-    stats.goalPercent >= 100
-      ? 'Xuất sắc! Bạn đã hoàn thành mục tiêu hôm nay'
-      : stats.upcomingExam
-      ? `Ưu tiên ${stats.upcomingExam.subject.name} (còn ${
-          stats.upcomingExam.daysLeft === 0 ? 'hôm nay' : `${stats.upcomingExam.daysLeft} ngày`
-        })`
-      : `Còn ${stats.remainingToday} câu nữa để đạt mục tiêu ngày`;
+  const draftSubject = examDraft
+    ? subjects.find(s => s.id === examDraft.session.quiz.subjectId)
+    : undefined;
+  const draftAccent = draftSubject?.color || colors.primary;
+  const draftIcon = resolveSubjectIonicon(
+    draftSubject?.icon || 'book',
+    draftSubject?.name || examDraft?.session.quiz.title || ''
+  ) as keyof typeof Ionicons.glyphMap;
+  const draftAnsweredCount = examDraft
+    ? Object.values(examDraft.answers).filter(v => v !== null && v !== '').length
+    : 0;
+  const draftTotalCount = examDraft?.session.questions.length || 1;
+  const draftProgressPct = Math.round((draftAnsweredCount / Math.max(1, draftTotalCount)) * 100);
+  const hasResumeDraft = Boolean(examDraft && onResumeDraft);
 
   return (
     <ScrollView
@@ -599,33 +650,53 @@ export function HomeScreen({
       contentContainerStyle={[
         styles.container,
         {
-          paddingTop: insets.top + 14,
-          paddingBottom: Math.max(insets.bottom + 124, 142),
-          paddingHorizontal: isTablet ? 36 : 18,
-          maxWidth: 1180,
+          paddingTop: insets.top + (hasDesktopSidebar ? 26 : 14),
+          paddingBottom: hasDesktopSidebar ? 52 : Math.max(insets.bottom + 116, 134),
+          paddingHorizontal: horizontalPad,
+          maxWidth: 1160,
           alignSelf: 'center',
           width: '100%',
         },
       ]}
       showsVerticalScrollIndicator={false}
     >
-      {/* Top Bar + Greeting Row */}
+      {/* Top Bar (mobile/portrait) + Editorial Greeting Masthead */}
       <View style={styles.headerBlock}>
-        <AppTopBar
-          colors={colors}
-          onOpenSpotlight={onOpenSpotlight}
-          onToggleThemeRipple={onToggleThemeRipple}
-          onOpenScanQR={onOpenScanQR}
-          rightAction={{
-            label: 'Thêm môn',
-            icon: 'add',
-            onPress: openCreateModal,
-          }}
-        />
+        {!hasDesktopSidebar && (
+          <AppTopBar
+            colors={colors}
+            onOpenSpotlight={onOpenSpotlight}
+            onToggleThemeRipple={onToggleThemeRipple}
+            onOpenScanQR={onOpenScanQR}
+            rightAction={{
+              label: 'Thêm môn',
+              icon: 'add',
+              onPress: openCreateModal,
+            }}
+          />
+        )}
 
-        <View style={styles.greetingWrap}>
+        <View style={[styles.greetingWrap, hasDesktopSidebar && { marginTop: 0 }]}>
           <View style={styles.greetingRow}>
-            <Text style={[styles.greetingTitle, { color: colors.text }]}>
+            <View style={styles.dateEyebrowRow}>
+              <LivePulseDot
+                color={goalReached ? '#10B981' : colors.primary}
+                size={6.5}
+                active={goalReached}
+              />
+              <Text style={[styles.dateEyebrowText, { color: colors.textMuted }]}>
+                {todayLabel.toUpperCase()}
+              </Text>
+            </View>
+            <Text
+              style={[
+                styles.greetingTitle,
+                {
+                  color: colors.text,
+                  fontSize: isTablet ? 31 : 25,
+                },
+              ]}
+            >
               {timeGreeting}
               {settings.displayName &&
               settings.displayName.trim() !== 'Học viên Quizzz' &&
@@ -633,100 +704,389 @@ export function HomeScreen({
                 ? `, ${settings.displayName.trim()}`
                 : ''}
             </Text>
-            <Text style={[styles.greetingMeta, { color: colors.textMuted }]}>
-              {todayLabel}
-            </Text>
           </View>
 
-          {isTablet && stats.upcomingExam && (
-            <Pressable
-              onPress={() => {
-                haptics.playSelect();
-                onSelectSubject(stats.upcomingExam!.subject.id);
-              }}
-              style={({ pressed }) => [
-                styles.urgentExamPill,
+          <View style={styles.headerRightCluster}>
+            {/* Apple Fitness-inspired Luminous Daily Goal + Streak Capsule */}
+            <View
+              style={[
+                styles.dailyMetricPill,
                 {
-                  backgroundColor:
-                    stats.upcomingExam!.daysLeft <= 3 ? colors.dangerSoft : colors.primarySoft,
-                  borderColor: hexToRgba(
-                    stats.upcomingExam!.daysLeft <= 3 ? colors.danger : colors.primary,
-                    0.22
-                  ),
-                  opacity: pressed ? 0.78 : 1,
+                  backgroundColor: colors.isDark ? '#16161E' : '#FFFFFF',
+                  ...softShadow(colors.isDark, 'sm'),
                 },
-                Platform.OS === 'web'
-                  ? ({ cursor: 'pointer' } as unknown as ViewStyle)
-                  : undefined,
               ]}
             >
+              <LinearGradient
+                pointerEvents="none"
+                colors={[
+                  hexToRgba(ringPrimary, colors.isDark ? 0.16 : 0.08),
+                  'rgba(0,0,0,0)',
+                ]}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 0.75, y: 1 }}
+                style={StyleSheet.absoluteFill}
+              />
+
+              <View style={styles.metricSegment}>
+                <View style={{ position: 'relative', alignItems: 'center', justifyContent: 'center' }}>
+                  <AnimatedGoalHalo active={goalReached} size={36} color="#10B981" />
+                  <GradientActivityRing
+                    percent={stats.goalPercent}
+                    size={36}
+                    strokeWidth={3.8}
+                    primaryColor={ringPrimary}
+                    secondaryColor={ringSecondary}
+                    trackColor={ringTrack}
+                    textColor={colors.text}
+                    showLabel={false}
+                  />
+                </View>
+                <View style={{ gap: 1 }}>
+                  <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 3 }}>
+                    <Text style={[styles.metricValue, { color: colors.text }]}>
+                      {stats.todayQuestions}
+                      <Text style={{ fontSize: 12, fontWeight: '500', color: colors.textMuted }}>
+                        /{settings.dailyGoal}
+                      </Text>
+                    </Text>
+                    <Text style={{ fontSize: 11, color: colors.textMuted }}>câu</Text>
+                  </View>
+                  <Text
+                    style={{
+                      fontSize: 11,
+                      fontWeight: '600',
+                      color: goalReached ? '#10B981' : colors.textMuted,
+                    }}
+                  >
+                    {goalReached ? 'Đạt mục tiêu' : `Còn ${stats.remainingToday} câu`}
+                  </Text>
+                </View>
+              </View>
+
               <View
                 style={[
-                  styles.urgentDot,
+                  styles.metricDivider,
                   {
-                    backgroundColor:
-                      stats.upcomingExam.daysLeft <= 3 ? colors.danger : colors.primary,
+                    backgroundColor: colors.isDark
+                      ? 'rgba(255,255,255,0.09)'
+                      : 'rgba(15,23,42,0.08)',
                   },
                 ]}
               />
-              <Text
-                style={{
-                  fontSize: 12.5,
-                  fontWeight: '600',
-                  color: stats.upcomingExam.daysLeft <= 3 ? colors.danger : colors.primary,
-                }}
-                numberOfLines={1}
-              >
-                Sắp thi: {stats.upcomingExam.subject.name} ·{' '}
-                {stats.upcomingExam.daysLeft === 0
-                  ? 'Hôm nay'
-                  : `còn ${stats.upcomingExam.daysLeft} ngày`}
-              </Text>
-              <Ionicons
-                name="chevron-forward"
-                size={14}
-                color={stats.upcomingExam.daysLeft <= 3 ? colors.danger : colors.primary}
-              />
-            </Pressable>
-          )}
+
+              <View style={styles.metricSegment}>
+                <View
+                  style={[
+                    styles.streakIconWrap,
+                    {
+                      backgroundColor: hexToRgba(
+                        stats.streak > 0 ? '#F59E0B' : colors.primary,
+                        colors.isDark ? 0.18 : 0.12
+                      ),
+                    },
+                  ]}
+                >
+                  <Ionicons
+                    name={stats.streak > 0 ? 'flame' : 'trending-up'}
+                    size={15}
+                    color={stats.streak > 0 ? '#F59E0B' : colors.primary}
+                  />
+                </View>
+                <View style={{ gap: 1 }}>
+                  <Text style={[styles.metricValue, { color: colors.text }]}>
+                    {stats.streak > 0 ? `${stats.streak} ngày` : `${stats.overallMasteryPct}%`}
+                  </Text>
+                  <Text style={{ fontSize: 11, fontWeight: '500', color: colors.textMuted }}>
+                    {stats.streak > 0 ? 'Chuỗi học' : 'Thành thạo'}
+                  </Text>
+                </View>
+              </View>
+            </View>
+
+            {/* Primary CTA — hidden when Resume Draft Hero Card is right below to avoid duplicate Play buttons */}
+            {!hasResumeDraft &&
+              (stats.latestReadyQuiz ? (
+                <Pressable
+                  onPress={() => {
+                    haptics.playSelect();
+                    onStartKpiSession(
+                      stats.latestReadyQuiz!,
+                      'practice',
+                      stats.latestReadyQuiz!.questions,
+                      false
+                    );
+                  }}
+                  style={({ pressed }) => [
+                    styles.headerPrimaryBtn,
+                    {
+                      transform: [{ scale: pressed ? 0.97 : 1 }],
+                      ...softShadow(colors.isDark, 'md'),
+                    },
+                    Platform.OS === 'web' ? ({ cursor: 'pointer' } as unknown as ViewStyle) : undefined,
+                  ]}
+                >
+                  <LinearGradient
+                    colors={[colors.primary, colors.primaryDark || '#4F46E5']}
+                    start={{ x: 0, y: 0 }}
+                    end={{ x: 1, y: 1 }}
+                    style={styles.headerPrimaryBtnGrad}
+                  >
+                    <Ionicons name="play" size={14} color="#FFFFFF" />
+                    <Text style={styles.headerPrimaryBtnText}>Luyện tiếp</Text>
+                  </LinearGradient>
+                </Pressable>
+              ) : (
+                <Pressable
+                  onPress={() => {
+                    haptics.playSelect();
+                    openCreateModal();
+                  }}
+                  style={({ pressed }) => [
+                    styles.headerPrimaryBtn,
+                    {
+                      transform: [{ scale: pressed ? 0.97 : 1 }],
+                      ...softShadow(colors.isDark, 'md'),
+                    },
+                    Platform.OS === 'web' ? ({ cursor: 'pointer' } as unknown as ViewStyle) : undefined,
+                  ]}
+                >
+                  <LinearGradient
+                    colors={[colors.primary, colors.primaryDark || '#4F46E5']}
+                    start={{ x: 0, y: 0 }}
+                    end={{ x: 1, y: 1 }}
+                    style={styles.headerPrimaryBtnGrad}
+                  >
+                    <Ionicons name="add" size={16} color="#FFFFFF" />
+                    <Text style={styles.headerPrimaryBtnText}>Thêm môn</Text>
+                  </LinearGradient>
+                </Pressable>
+              ))}
+          </View>
         </View>
       </View>
 
-      {/* Auto-Saved Resume Exam Draft Banner */}
+      {/* Auto-Saved Resume Exam Draft Hero Spotlight Banner */}
       {examDraft && onResumeDraft && (
-        <PopUpCardReveal delay={40} offsetY={20} revealTrigger={revealTrigger}>
-          <SpotlightCard
-            colors={colors}
-            accentColor={colors.primary}
-            ambientCorner
-            onPress={onResumeDraft}
-            contentStyle={styles.resumeDraftCard}
+        <PopUpCardReveal delay={40} offsetY={18} revealTrigger={revealTrigger}>
+          <Pressable
+            onPress={() => {
+              haptics.playSelect();
+              onResumeDraft();
+            }}
+            style={({ pressed }) => [
+              styles.resumeHeroCard,
+              {
+                backgroundColor: colors.isDark ? '#16161E' : '#FFFFFF',
+                transform: [{ scale: pressed ? 0.992 : 1 }],
+                ...softShadow(colors.isDark, 'md'),
+              },
+              Platform.OS === 'web'
+                ? ({
+                    cursor: 'pointer',
+                    boxShadow: colors.isDark
+                      ? `0 12px 32px -12px ${hexToRgba(draftAccent, 0.28)}, 0 2px 10px rgba(0,0,0,0.4)`
+                      : `0 10px 28px -10px ${hexToRgba(draftAccent, 0.18)}, 0 2px 8px rgba(15,23,42,0.05)`,
+                  } as unknown as ViewStyle)
+                : undefined,
+            ]}
           >
-            <View style={[styles.resumeIconBox, { backgroundColor: colors.primarySoft }]}>
-              <Ionicons name="play-circle" size={22} color={colors.primary} />
+            {/* Full-bleed diagonal ambient subject color wash */}
+            <LinearGradient
+              pointerEvents="none"
+              colors={
+                colors.isDark
+                  ? [
+                      hexToRgba(draftAccent, 0.24),
+                      hexToRgba(draftAccent, 0.08),
+                      'rgba(22, 22, 30, 0)',
+                    ]
+                  : [
+                      hexToRgba(draftAccent, 0.14),
+                      hexToRgba(draftAccent, 0.04),
+                      'rgba(255, 255, 255, 0)',
+                    ]
+              }
+              start={{ x: 0, y: 0 }}
+              end={{ x: 0.92, y: 1 }}
+              style={StyleSheet.absoluteFill}
+            />
+
+            {/* Soft luminous orb behind the icon squircle */}
+            <View
+              pointerEvents="none"
+              style={[
+                styles.resumeAmbientOrb,
+                {
+                  backgroundColor: hexToRgba(
+                    draftAccent,
+                    colors.isDark ? 0.18 : 0.11
+                  ),
+                },
+              ]}
+            />
+
+            {/* Subtle architectural watermark glyph */}
+            <View pointerEvents="none" style={styles.resumeWatermark}>
+              <Ionicons
+                name={draftIcon}
+                size={104}
+                color={hexToRgba(draftAccent, colors.isDark ? 0.08 : 0.06)}
+              />
             </View>
-            <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-              <Text style={{ fontSize: 11, fontWeight: '700', color: colors.primary, letterSpacing: 0.4 }}>
-                TIẾP TỤC BÀI LÀM DỞ
-              </Text>
-              <Text style={{ fontSize: 14.5, fontWeight: '600', color: colors.text }} numberOfLines={1}>
+
+            {/* Glossy layered iOS subject icon squircle */}
+            <View
+              style={[
+                styles.resumeHeroSquircle,
+                {
+                  backgroundColor: draftAccent,
+                  ...softShadow(colors.isDark, 'sm'),
+                },
+                Platform.OS === 'web'
+                  ? ({
+                      boxShadow: `0 8px 20px -4px ${hexToRgba(draftAccent, 0.45)}`,
+                    } as unknown as ViewStyle)
+                  : undefined,
+              ]}
+            >
+              <LinearGradient
+                pointerEvents="none"
+                colors={['rgba(255,255,255,0.28)', 'rgba(255,255,255,0)', 'rgba(0,0,0,0.14)']}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 1 }}
+                style={StyleSheet.absoluteFill}
+              />
+              <Ionicons name={draftIcon} size={24} color="#FFFFFF" />
+            </View>
+
+            {/* Center Hierarchy: Subject Badge + Title + Live Progress Bar */}
+            <View style={{ flex: 1, minWidth: 0, gap: 6 }}>
+              <View style={styles.resumeBadgeRow}>
+                <View
+                  style={[
+                    styles.resumeStatusPill,
+                    {
+                      backgroundColor: hexToRgba(
+                        draftAccent,
+                        colors.isDark ? 0.22 : 0.13
+                      ),
+                    },
+                  ]}
+                >
+                  <LivePulseDot color={draftAccent} size={6} active />
+                  <Text
+                    style={{
+                      fontSize: 10.5,
+                      fontWeight: '800',
+                      color: draftAccent,
+                      letterSpacing: 0.6,
+                    }}
+                  >
+                    ĐANG LÀM DỞ
+                  </Text>
+                </View>
+
+                {draftSubject && (
+                  <Text
+                    style={{
+                      fontSize: 12,
+                      fontWeight: '600',
+                      color: colors.textSecondary,
+                      flexShrink: 1,
+                    }}
+                    numberOfLines={1}
+                  >
+                    {draftSubject.name}
+                  </Text>
+                )}
+
+                <View
+                  style={[
+                    styles.resumeModeTag,
+                    {
+                      backgroundColor: colors.isDark
+                        ? 'rgba(255,255,255,0.07)'
+                        : 'rgba(15,23,42,0.05)',
+                    },
+                  ]}
+                >
+                  <Text style={{ fontSize: 11, fontWeight: '600', color: colors.textMuted }}>
+                    {examDraft.session.mode === 'exam' ? 'Thi thử' : 'Luyện tập'}
+                  </Text>
+                </View>
+              </View>
+
+              <Text
+                style={[styles.resumeHeroTitle, { color: colors.text }]}
+                numberOfLines={1}
+              >
                 {examDraft.session.quiz.title}
               </Text>
-              <Text style={{ fontSize: 12, color: colors.textMuted }} numberOfLines={1}>
-                Câu {examDraft.currentIndex + 1}/{examDraft.session.questions.length} · Đã trả lời{' '}
-                {Object.values(examDraft.answers).filter(v => v !== null && v !== '').length} câu
-              </Text>
+
+              <View style={styles.resumeProgressRow}>
+                <View style={{ flex: 1, maxWidth: 230 }}>
+                  <AnimatedProgressBar
+                    percent={Math.max(draftProgressPct, 4)}
+                    height={6}
+                    fillColor={draftAccent}
+                    trackColor={
+                      colors.isDark ? 'rgba(255,255,255,0.10)' : 'rgba(15,23,42,0.08)'
+                    }
+                  />
+                </View>
+                <Text
+                  style={{
+                    fontSize: 12.5,
+                    fontWeight: '600',
+                    color: colors.textSecondary,
+                    fontVariant: ['tabular-nums'],
+                  }}
+                  numberOfLines={1}
+                >
+                  Câu {examDraft.currentIndex + 1}/{draftTotalCount}
+                  <Text style={{ color: colors.textMuted, fontWeight: '500' }}>
+                    {' · '}
+                    {draftAnsweredCount} đã chọn ({draftProgressPct}%)
+                  </Text>
+                </Text>
+              </View>
             </View>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-              <HoverPillButton
-                colors={colors}
-                variant="primary"
-                onPress={onResumeDraft}
-                contentStyle={{ paddingHorizontal: 14, height: 34, gap: 5 }}
+
+            {/* Right Tactile Controls */}
+            <View style={styles.resumeActionGroup}>
+              <Pressable
+                onPress={e => {
+                  e?.stopPropagation?.();
+                  haptics.playSelect();
+                  onResumeDraft();
+                }}
+                style={({ pressed }) => [
+                  styles.resumeCtaBtn,
+                  {
+                    backgroundColor: draftAccent,
+                    transform: [{ scale: pressed ? 0.96 : 1 }],
+                    ...softShadow(colors.isDark, 'sm'),
+                  },
+                  Platform.OS === 'web'
+                    ? ({
+                        cursor: 'pointer',
+                        boxShadow: `0 8px 18px -4px ${hexToRgba(draftAccent, 0.45)}`,
+                      } as unknown as ViewStyle)
+                    : undefined,
+                ]}
               >
-                <Ionicons name="play" size={12} color="#FFFFFF" />
-                <Text style={{ fontSize: 12.5, fontWeight: '600', color: '#FFFFFF' }}>Tiếp tục</Text>
-              </HoverPillButton>
+                <LinearGradient
+                  pointerEvents="none"
+                  colors={['rgba(255,255,255,0.14)', 'rgba(0,0,0,0.16)']}
+                  start={{ x: 0, y: 0 }}
+                  end={{ x: 1, y: 1 }}
+                  style={StyleSheet.absoluteFill}
+                />
+                <Ionicons name="play" size={13} color="#FFFFFF" />
+                <Text style={styles.resumeCtaText}>Tiếp tục</Text>
+              </Pressable>
+
               {onDiscardDraft && (
                 <Pressable
                   hitSlop={8}
@@ -735,265 +1095,65 @@ export function HomeScreen({
                     haptics.playSelect();
                     onDiscardDraft();
                   }}
-                  style={[styles.ellipsisBtn, { backgroundColor: colors.cardAlt }]}
+                  style={({ pressed }) => [
+                    styles.resumeDismissBtn,
+                    {
+                      backgroundColor: colors.isDark
+                        ? 'rgba(255,255,255,0.08)'
+                        : 'rgba(15,23,42,0.05)',
+                      opacity: pressed ? 0.7 : 1,
+                    },
+                    Platform.OS === 'web'
+                      ? ({ cursor: 'pointer' } as unknown as ViewStyle)
+                      : undefined,
+                  ]}
                 >
-                  <Ionicons name="close" size={14} color={colors.textMuted} />
+                  <Ionicons name="close" size={16} color={colors.textMuted} />
                 </Pressable>
               )}
             </View>
-          </SpotlightCard>
+          </Pressable>
         </PopUpCardReveal>
       )}
 
-      {/* ZONE 1: Balanced 2-Column Bento Hero */}
-      <View style={[styles.bentoRow, !isTablet && { flexDirection: 'column' }]}>
-        <PopUpCardReveal
-          delay={65}
-          offsetY={26}
-          revealTrigger={revealTrigger}
-          style={isTablet ? { flex: 1.25 } : undefined}
-        >
-          <SpotlightCard
-            colors={colors}
-            accentColor={stats.goalPercent >= 100 ? colors.success : colors.primary}
-            ambientCorner
-            hoverLift={false}
-            style={{ flex: 1 }}
-            contentStyle={[
-              styles.bentoHeroLeft,
-              { borderTopWidth: 1, borderTopColor: topRimHighlight },
-            ]}
-          >
-          <View style={styles.heroMainRow}>
-            <GradientActivityRing
-              percent={stats.goalPercent}
-              size={isTablet ? 80 : 68}
-              strokeWidth={7}
-              primaryColor={stats.goalPercent >= 100 ? colors.success : colors.primary}
-              secondaryColor={stats.goalPercent >= 100 ? '#34D399' : colors.info}
-              trackColor={ringTrack}
-              textColor={colors.text}
-            />
-
-            <View style={{ flex: 1, minWidth: 0, gap: 5 }}>
-              <View style={styles.eyebrowRow}>
-                <View
-                  style={[
-                    styles.liveDot,
-                    { backgroundColor: stats.goalPercent >= 100 ? colors.success : colors.primary },
-                  ]}
-                />
-                <Text style={[styles.cardEyebrow, { color: colors.textMuted }]}>
-                  MỤC TIÊU HÔM NAY
-                </Text>
-              </View>
-
-              <View style={{ flexDirection: 'row', alignItems: 'baseline', gap: 5 }}>
-                <Text style={[styles.heroNumber, { color: colors.text }]}>
-                  {stats.todayQuestions}
-                </Text>
-                <Text style={[styles.heroUnit, { color: colors.textMuted }]}>
-                  / {settings.dailyGoal} câu
-                </Text>
-              </View>
-
-              <Text style={[styles.heroSubline, { color: colors.textSecondary }]} numberOfLines={1}>
-                {heroSubtitle}
-              </Text>
-            </View>
-          </View>
-
-          <View style={styles.heroActionsRow}>
-            {stats.latestReadyQuiz ? (
-              <HoverPillButton
-                colors={colors}
-                variant="primary"
-                onPress={() =>
-                  onStartKpiSession(
-                    stats.latestReadyQuiz!,
-                    'practice',
-                    stats.latestReadyQuiz!.questions,
-                    false
-                  )
-                }
-                contentStyle={styles.heroActionPill}
-              >
-                <Ionicons name="play" size={12} color="#FFFFFF" />
-                <Text style={styles.heroActionText}>Luyện tập nhanh</Text>
-              </HoverPillButton>
-            ) : (
-              <HoverPillButton
-                colors={colors}
-                variant="subtle"
-                onPress={() => openCreateModal()}
-                contentStyle={styles.heroActionPill}
-              >
-                <Ionicons name="add" size={14} color={colors.primary} />
-                <Text style={[styles.heroActionText, { color: colors.primary }]}>
-                  Tạo môn học
-                </Text>
-              </HoverPillButton>
-            )}
-
-            {onOpenRevision && stats.wrongRevisionCount > 0 && (
-              <HoverPillButton
-                colors={colors}
-                variant="subtle"
-                onPress={onOpenRevision}
-                contentStyle={[
-                  styles.heroActionPill,
-                  { backgroundColor: colors.warningSoft },
+      {/* Clean Subject Library — Front & Center */}
+      <View style={{ gap: 18 }}>
+        <View style={styles.spaceBetween}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+            <Text style={[TYPO.title2, { color: colors.text, fontSize: 21 }]}>Môn học</Text>
+            {subjects.length > 0 && (
+              <View
+                style={[
+                  styles.countBadge,
+                  {
+                    backgroundColor: colors.isDark
+                      ? 'rgba(255,255,255,0.07)'
+                      : 'rgba(15,23,42,0.05)',
+                  },
                 ]}
               >
-                <Ionicons name="flash-outline" size={13} color={colors.warning} />
-                <Text style={[styles.heroActionText, { color: colors.warning }]}>
-                  Ôn câu sai ({stats.wrongRevisionCount})
+                <Text style={[styles.countBadgeText, { color: colors.textMuted }]}>
+                  {subjects.length} môn · {stats.totalQuestions} câu
                 </Text>
-              </HoverPillButton>
+              </View>
             )}
           </View>
-          </SpotlightCard>
-        </PopUpCardReveal>
 
-        <PopUpCardReveal
-          delay={135}
-          offsetY={26}
-          revealTrigger={revealTrigger}
-          style={isTablet ? { flex: 1 } : undefined}
-        >
-          <SpotlightCard
-            colors={colors}
-            accentColor={colors.info}
-            ambientCorner
-            hoverLift={false}
-            style={{ flex: 1 }}
-            contentStyle={[
-              styles.bentoHeroRight,
-              { borderTopWidth: 1, borderTopColor: topRimHighlight },
-            ]}
-          >
-          <View style={styles.spaceBetween}>
-            <Text style={[styles.cardEyebrow, { color: colors.textMuted }]}>
-              NHỊP HỌC 7 NGÀY
-            </Text>
-            <View style={[styles.weekTotalPill, { backgroundColor: subtlePillBg }]}>
-              <Text style={{ fontSize: 11, fontWeight: '600', color: colors.textSecondary }}>
-                {stats.weeklyTotal} câu tuần này
-              </Text>
-            </View>
-          </View>
-
-          <View style={styles.weekChartRow}>
-            {stats.weeklyBars.map(bar => {
-              const fillPct =
-                bar.count > 0
-                  ? Math.max(18, Math.min(100, Math.round((bar.count / stats.weeklyMax) * 100)))
-                  : 0;
-              return (
-                <View key={bar.key} style={styles.weekBarCol}>
-                  <Text
-                    style={[
-                      styles.weekBarCount,
-                      { color: bar.count > 0 ? colors.textSecondary : 'transparent' },
-                    ]}
-                  >
-                    {bar.count > 0 ? bar.count : '0'}
-                  </Text>
-                  <View style={[styles.weekBarTrack, { backgroundColor: ringTrack }]}>
-                    {fillPct > 0 && (
-                      <View
-                        style={[
-                          styles.weekBarFill,
-                          {
-                            height: `${fillPct}%`,
-                            backgroundColor: bar.isToday
-                              ? colors.primary
-                              : hexToRgba(colors.primary, 0.58),
-                          },
-                        ]}
-                      />
-                    )}
-                  </View>
-                  <Text
-                    style={[
-                      styles.weekBarLabel,
-                      {
-                        color: bar.isToday ? colors.primary : colors.textMuted,
-                        fontWeight: bar.isToday ? '700' : '500',
-                      },
-                    ]}
-                  >
-                    {bar.label}
-                  </Text>
-                </View>
-              );
-            })}
-          </View>
-
-          <View
-            style={[
-              styles.compactStatsStrip,
-              {
-                borderTopWidth: StyleSheet.hairlineWidth,
-                borderTopColor: colors.separator,
-                paddingTop: 10,
-              },
-            ]}
-          >
-            <View style={styles.stripMetric}>
-              <Text style={[styles.stripMetricVal, { color: colors.text }]}>
-                {stats.streak}
-                <Text style={[styles.stripMetricUnit, { color: colors.textMuted }]}> ngày</Text>
-              </Text>
-              <Text style={[styles.stripMetricLabel, { color: colors.textMuted }]}>Chuỗi học</Text>
-            </View>
-
-            <View style={[styles.stripDivider, { backgroundColor: colors.separator }]} />
-
-            <View style={styles.stripMetric}>
-              <Text style={[styles.stripMetricVal, { color: colors.text }]}>
-                {stats.avgAccuracy > 0 ? `${stats.avgAccuracy}%` : '—'}
-              </Text>
-              <Text style={[styles.stripMetricLabel, { color: colors.textMuted }]}>Chính xác</Text>
-            </View>
-
-            <View style={[styles.stripDivider, { backgroundColor: colors.separator }]} />
-
-            <View style={styles.stripMetric}>
-              <Text style={[styles.stripMetricVal, { color: colors.text }]}>
-                {stats.overallMasteryPct}%
-              </Text>
-              <Text style={[styles.stripMetricLabel, { color: colors.textMuted }]}>
-                {stats.totalMastered}/{stats.totalQuestions} câu
-              </Text>
-            </View>
-          </View>
-          </SpotlightCard>
-        </PopUpCardReveal>
-      </View>
-
-      {/* ZONE 2: Unified Môn học + Lịch thi & KPI (Single Primary Card Row — Zero Redundancy!) */}
-      <View style={{ gap: 14 }}>
-        <View style={styles.spaceBetween}>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 9 }}>
-            <Text style={[TYPO.title2, { color: colors.text }]}>Môn học</Text>
-            <View style={[styles.countBadge, { backgroundColor: subtlePillBg }]}>
-              <Text style={[styles.countBadgeText, { color: colors.textSecondary }]}>
-                {subjects.length}
-              </Text>
-            </View>
-          </View>
-
-          {subjects.length > 0 && (
+          {!hasDesktopSidebar && onOpenQuickImport && (
             <HoverPillButton
               colors={colors}
               variant="subtle"
-              onPress={() => openScheduleForSubject(subjects[0])}
-              contentStyle={{ gap: 5, paddingHorizontal: 12, height: 32 }}
+              onPress={onOpenQuickImport}
+              contentStyle={{
+                gap: 5,
+                paddingHorizontal: 14,
+                height: 36,
+                backgroundColor: colors.primarySoft,
+              }}
             >
-              <Ionicons name="calendar-outline" size={14} color={colors.primary} />
-              <Text style={{ fontSize: 12.5, fontWeight: '600', color: colors.primary }}>
-                Lịch thi
+              <Ionicons name="add" size={16} color={colors.primary} />
+              <Text style={{ fontSize: 13.5, fontWeight: '600', color: colors.primary }}>
+                Import đề
               </Text>
             </HoverPillButton>
           )}
@@ -1029,7 +1189,15 @@ export function HomeScreen({
             </HoverPillButton>
           </SpotlightCard>
         ) : (
-          <View style={[styles.bookshelfGrid, { gap: isTablet ? 16 : 12, rowGap: isTablet ? 18 : 14 }]}>
+          <View
+            onLayout={e => {
+              const measured = Math.floor(e.nativeEvent.layout.width);
+              if (measured > 0 && Math.abs(measured - gridWidth) >= 1) {
+                setGridWidth(measured);
+              }
+            }}
+            style={[styles.bookshelfGrid, { width: '100%', gap: gridGap, rowGap: gridGap }]}
+          >
             {subjects.map((sub, idx) => {
               const subQuizzes = quizzes.filter(q => q.subjectId === sub.id);
               const kpi = subjectKpiMap[sub.id];
@@ -1079,135 +1247,6 @@ export function HomeScreen({
           </View>
         )}
       </View>
-
-      {/* ZONE 3: Single Sleek iOS Grouped List — Làm gần đây (Contrasts cleanly with cards above!) */}
-      {recentQuizzes.length > 0 && (
-        <PopUpCardReveal delay={330} offsetY={26} revealTrigger={revealTrigger}>
-          <View style={{ gap: 10 }}>
-            <View style={styles.spaceBetween}>
-              <Text style={[TYPO.title2, { color: colors.text }]}>Làm gần đây</Text>
-              <Text style={{ fontSize: 12, color: colors.textMuted }}>
-                Chạm để ôn ngay
-              </Text>
-            </View>
-
-            <View
-              style={[
-                styles.groupedListCard,
-                {
-                  backgroundColor: colors.card,
-                  borderColor: colors.border,
-                  borderTopColor: topRimHighlight,
-                },
-                softShadow(colors.isDark, 'sm'),
-              ]}
-            >
-            {recentQuizzes.map(({ quiz, subject, lastAttempt, timestamp }, idx) => {
-              const accent = subject?.color || colors.primary;
-              const scoreColor =
-                lastAttempt && lastAttempt.accuracyPercent >= 80
-                  ? colors.success
-                  : lastAttempt && lastAttempt.accuracyPercent >= 50
-                  ? colors.warning
-                  : colors.danger;
-              const scoreSoft =
-                lastAttempt && lastAttempt.accuracyPercent >= 80
-                  ? colors.successSoft
-                  : lastAttempt && lastAttempt.accuracyPercent >= 50
-                  ? colors.warningSoft
-                  : colors.dangerSoft;
-
-              return (
-                <React.Fragment key={quiz.id}>
-                  {idx > 0 && (
-                    <View
-                      style={[
-                        styles.groupedDivider,
-                        { backgroundColor: colors.separator },
-                      ]}
-                    />
-                  )}
-                  <Pressable
-                    onPress={() => {
-                      haptics.playSelect();
-                      onStartKpiSession(quiz, 'practice', quiz.questions, false);
-                    }}
-                    style={state => {
-                      const hovered = Boolean((state as { hovered?: boolean }).hovered);
-                      return [
-                        styles.groupedRow,
-                        hovered && {
-                          backgroundColor: colors.isDark
-                            ? 'rgba(255,255,255,0.035)'
-                            : 'rgba(15,23,42,0.025)',
-                        },
-                        state.pressed && { opacity: 0.72 },
-                        Platform.OS === 'web'
-                          ? ({
-                              cursor: 'pointer',
-                              transition: 'background-color 140ms ease',
-                            } as unknown as ViewStyle)
-                          : undefined,
-                      ];
-                    }}
-                  >
-                    <View
-                      style={[
-                        styles.groupedDotBadge,
-                        { backgroundColor: hexToRgba(accent, 0.16) },
-                      ]}
-                    >
-                      <View style={[styles.groupedDot, { backgroundColor: accent }]} />
-                    </View>
-
-                    <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
-                      <Text
-                        style={{ fontSize: 14.5, fontWeight: '600', color: colors.text }}
-                        numberOfLines={1}
-                      >
-                        {quiz.title}
-                      </Text>
-                      <Text
-                        style={{ fontSize: 12, color: colors.textMuted }}
-                        numberOfLines={1}
-                      >
-                        {subject?.name || 'Bộ đề'} · {quiz.questions.length} câu ·{' '}
-                        {formatRelativeDayLabel(timestamp)}
-                      </Text>
-                    </View>
-
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-                      {lastAttempt && (
-                        <View style={[styles.scoreMiniPill, { backgroundColor: scoreSoft }]}>
-                          <Text
-                            style={{
-                              fontSize: 11.5,
-                              fontWeight: '700',
-                              color: scoreColor,
-                              fontVariant: ['tabular-nums'],
-                            }}
-                          >
-                            {lastAttempt.scoreTenScale.toFixed(1)}đ · {lastAttempt.accuracyPercent}%
-                          </Text>
-                        </View>
-                      )}
-                      <View
-                        style={[
-                          styles.recentPlayBadge,
-                          { backgroundColor: hexToRgba(accent, 0.14) },
-                        ]}
-                      >
-                        <Ionicons name="play" size={11} color={accent} />
-                      </View>
-                    </View>
-                  </Pressable>
-                </React.Fragment>
-              );
-            })}
-            </View>
-          </View>
-        </PopUpCardReveal>
-      )}
 
       {/* Interactive Exam Schedule Calendar Modal */}
       {subjects.length > 0 && (
@@ -1313,23 +1352,95 @@ const styles = StyleSheet.create({
   headerBlock: { gap: 16 },
   greetingWrap: {
     flexDirection: 'row',
-    alignItems: 'flex-end',
+    alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 12,
+    gap: 14,
     flexWrap: 'wrap',
   },
   greetingRow: {
-    gap: 3,
+    gap: 4,
     paddingTop: 2,
+    flexShrink: 1,
+  },
+  dateEyebrowRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+  },
+  dateEyebrowDot: {
+    width: 6.5,
+    height: 6.5,
+    borderRadius: 3.25,
+  },
+  dateEyebrowText: {
+    fontSize: 11,
+    fontWeight: '700',
+    letterSpacing: 0.9,
   },
   greetingTitle: {
-    fontSize: 26,
-    fontWeight: '600',
-    letterSpacing: -0.6,
+    fontSize: 30,
+    fontWeight: '800',
+    letterSpacing: -0.9,
   },
   greetingMeta: {
     fontSize: 13,
     fontWeight: '400',
+  },
+  headerRightCluster: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    flexWrap: 'wrap',
+  },
+  dailyMetricPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 14,
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    borderRadius: 18,
+    overflow: 'hidden',
+  },
+  metricSegment: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 9,
+  },
+  metricValue: {
+    fontSize: 14.5,
+    fontWeight: '700',
+    letterSpacing: -0.3,
+    fontVariant: ['tabular-nums'],
+  },
+  metricDivider: {
+    width: 1,
+    height: 24,
+    borderRadius: 1,
+  },
+  streakIconWrap: {
+    width: 30,
+    height: 30,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  headerPrimaryBtn: {
+    borderRadius: 14,
+    overflow: 'hidden',
+  },
+  headerPrimaryBtnGrad: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
+    paddingHorizontal: 18,
+    height: 44,
+  },
+  headerPrimaryBtnText: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#FFFFFF',
+    letterSpacing: -0.1,
   },
   urgentExamPill: {
     flexDirection: 'row',
@@ -1338,7 +1449,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 13,
     height: 34,
     borderRadius: 999,
-    borderWidth: 1,
     maxWidth: 340,
   },
   urgentDot: {
@@ -1350,7 +1460,7 @@ const styles = StyleSheet.create({
     gap: 5,
     paddingHorizontal: 16,
     height: 38,
-    borderRadius: 999,
+    borderRadius: 14,
   },
   primaryCtaText: {
     color: '#FFFFFF',
@@ -1359,18 +1469,102 @@ const styles = StyleSheet.create({
     letterSpacing: -0.1,
   },
 
-  // Resume Draft Banner
-  resumeDraftCard: {
+  // Resume Draft Hero Spotlight Card
+  resumeHeroCard: {
+    position: 'relative',
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 13,
-    paddingHorizontal: 16,
-    paddingVertical: 14,
+    gap: 16,
+    paddingHorizontal: 20,
+    paddingVertical: 18,
+    borderRadius: 24,
+    overflow: 'hidden',
+    flexWrap: 'wrap',
   },
-  resumeIconBox: {
-    width: 42,
-    height: 42,
-    borderRadius: 14,
+  resumeAmbientOrb: {
+    position: 'absolute',
+    left: -34,
+    top: -54,
+    width: 180,
+    height: 180,
+    borderRadius: 90,
+  },
+  resumeWatermark: {
+    position: 'absolute',
+    right: 118,
+    bottom: -26,
+    transform: [{ rotate: '-12deg' }],
+  },
+  resumeHeroSquircle: {
+    width: 54,
+    height: 54,
+    borderRadius: 17,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  resumeBadgeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    flexWrap: 'wrap',
+  },
+  resumeStatusPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 9,
+    paddingVertical: 3.5,
+    borderRadius: 8,
+  },
+  resumeLiveDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+  },
+  resumeModeTag: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 7,
+  },
+  resumeHeroTitle: {
+    fontSize: 18,
+    fontWeight: '700',
+    letterSpacing: -0.35,
+  },
+  resumeProgressRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    flexWrap: 'wrap',
+    marginTop: 1,
+  },
+  resumeActionGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginLeft: 'auto',
+  },
+  resumeCtaBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 7,
+    paddingHorizontal: 18,
+    height: 40,
+    borderRadius: 13,
+    overflow: 'hidden',
+  },
+  resumeCtaText: {
+    fontSize: 13.5,
+    fontWeight: '700',
+    color: '#FFFFFF',
+    letterSpacing: -0.1,
+  },
+  resumeDismissBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1528,7 +1722,6 @@ const styles = StyleSheet.create({
   // Zone 3: Single Sleek iOS Grouped List (Recent Quizzes)
   groupedListCard: {
     borderRadius: 20,
-    borderWidth: 1,
     overflow: 'hidden',
   },
   groupedDivider: {

@@ -28,6 +28,7 @@ import {
   THEME_PRESETS,
   resolveThemeColors,
   hexToRgba,
+  useResponsive,
 } from './src/theme/theme';
 import { storageService, DEFAULT_SETTINGS } from './src/storage/storage';
 import { firebaseSyncService } from './src/services/firebaseSync';
@@ -45,8 +46,17 @@ import { syncDailyKpiReminder } from './src/utils/notifications';
 
 import { ToastBanner } from './src/components/ToastBanner';
 import { WebDropZoneOverlay } from './src/components/WebDropZoneOverlay';
+import {
+  SmartImportWorkbenchModal,
+  SmartImportCommitPayload,
+} from './src/components/SmartImportWorkbenchModal';
+import { SUBJECT_COLORS } from './src/theme/theme';
 import { FloatingGlassDock, DockTabItem } from './src/components/FloatingGlassDock';
-import { ScreenTransition } from './src/components/AnimatedPrimitives';
+import { EditorialSidebar } from './src/components/EditorialSidebar';
+import {
+  ScreenTransition,
+  setGlobalReduceMotion,
+} from './src/components/AnimatedPrimitives';
 import { ShareQuizQRModal, ReceiveSharedQuizModal } from './src/components/QuizShareQRModal';
 import { ScanQRModal } from './src/components/ScanQRModal';
 import { SpotlightSearchModal } from './src/components/SpotlightSearchModal';
@@ -68,6 +78,7 @@ import { HomeScreen } from './src/screens/HomeScreen';
 import { SubjectDetailScreen } from './src/screens/SubjectDetailScreen';
 import { QuizBuilderScreen } from './src/screens/QuizBuilderScreen';
 import { ExamPlayerScreen } from './src/screens/ExamPlayerScreen';
+import { FlashcardScreen, FlashcardSession } from './src/screens/FlashcardScreen';
 import { ResultScreen } from './src/screens/ResultScreen';
 import { RevisionScreen } from './src/screens/RevisionScreen';
 import { HistoryScreen } from './src/screens/HistoryScreen';
@@ -75,19 +86,21 @@ import { SettingsScreen } from './src/screens/SettingsScreen';
 
 const NAV_TABS: DockTabItem[] = [
   { id: 'exam', label: 'Tổng quan', icon: 'home-outline', activeIcon: 'home' },
-  { id: 'revision', label: 'Ôn câu sai', icon: 'play-outline', activeIcon: 'play' },
+  { id: 'revision', label: 'Ôn câu sai', icon: 'flame-outline', activeIcon: 'flame' },
   { id: 'history', label: 'Lịch sử', icon: 'stats-chart-outline', activeIcon: 'stats-chart' },
-  { id: 'settings', label: 'Cài đặt', icon: 'ellipsis-horizontal', activeIcon: 'ellipsis-horizontal' },
+  { id: 'settings', label: 'Cài đặt', icon: 'settings-outline', activeIcon: 'settings' },
 ];
 
 function QuizNoteRoot() {
   const insets = useSafeAreaInsets();
   const systemScheme = useColorScheme();
+  const { width: viewportWidth } = useResponsive();
+  const showDesktopSidebar = viewportWidth >= 960;
 
   const [isLoading, setIsLoading] = useState(true);
   const [showWelcomeSplash, setShowWelcomeSplash] = useState(true);
   const [homeRevealTrigger, setHomeRevealTrigger] = useState(0);
-  const homeRevealScale = useRef(new Animated.Value(0.96)).current;
+  const homeRevealScale = useRef(new Animated.Value(1)).current;
   const homeRevealOpacity = useRef(new Animated.Value(0)).current;
   const [subjects, setSubjects] = useState<Subject[]>([]);
   const [quizzes, setQuizzes] = useState<Quiz[]>([]);
@@ -99,6 +112,7 @@ function QuizNoteRoot() {
   const [transitionDir, setTransitionDir] = useState<'up' | 'left' | 'right' | 'fade' | 'zoom'>('fade');
   const [editingQuiz, setEditingQuiz] = useState<Quiz | null>(null);
   const [examSession, setExamSession] = useState<ExamSession | null>(null);
+  const [flashcardSession, setFlashcardSession] = useState<FlashcardSession | null>(null);
   const [examDraft, setExamDraft] = useState<ExamDraft | null>(null);
   const [activeDraftForResume, setActiveDraftForResume] = useState<ExamDraft | null>(null);
   const [viewingResult, setViewingResult] = useState<{
@@ -108,6 +122,13 @@ function QuizNoteRoot() {
 
   const [sharingQuiz, setSharingQuiz] = useState<Quiz | null>(null);
   const [scanQrOpen, setScanQrOpen] = useState(false);
+  const [quickImportState, setQuickImportState] = useState<{
+    open: boolean;
+    rawText?: string;
+    fileName?: string;
+    preParsed?: Question[];
+    extractedImages?: Record<string, string>;
+  }>({ open: false });
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [spotlightOpen, setSpotlightOpen] = useState(false);
   const [incomingSharedQuiz, setIncomingSharedQuiz] = useState<DecodedSharedQuiz | null>(null);
@@ -140,6 +161,11 @@ function QuizNoteRoot() {
     [resolvedThemeId, settings.accentColor]
   );
   const isDark = colors.isDark;
+
+  // Sync global reduce-motion preference across all animation primitives
+  useEffect(() => {
+    setGlobalReduceMotion(Boolean(settings.reduceMotion));
+  }, [settings.reduceMotion]);
 
   // Web PWA polish: sync browser chrome theme-color & root canvas with active theme
   useEffect(() => {
@@ -183,6 +209,34 @@ function QuizNoteRoot() {
 
   useEffect(() => {
     reloadAllData();
+  }, []);
+
+  // Auto-detect Cloud Share URL param (`/?share=CODE`) on Web boot
+  useEffect(() => {
+    if (Platform.OS !== 'web' || typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    const shareCode = params.get('share');
+    if (!shareCode || shareCode.trim().length < 8) return;
+
+    firebaseSyncService
+      .fetchSharedQuiz(shareCode)
+      .then(decoded => {
+        setIncomingSharedQuiz(decoded);
+        showToast(`Đã tải bộ đề "${decoded.quiz.title}" từ Cloud Share!`);
+        // Clean URL param so reloading doesn't re-trigger
+        try {
+          const cleanUrl = `${window.location.pathname}${window.location.hash}`;
+          window.history.replaceState({}, '', cleanUrl);
+        } catch {
+          // ignore
+        }
+      })
+      .catch(err => {
+        showToast(
+          err instanceof Error ? err.message : 'Không tải được bộ đề từ đường dẫn chia sẻ.',
+          'error'
+        );
+      });
   }, []);
 
   // Keep daily KPI local notification synced on iOS/Android whenever settings/exams change
@@ -236,29 +290,21 @@ function QuizNoteRoot() {
     }
   }, [colors.bg]);
 
-  // Smooth GPU-friendly arrival: HomeScreen glides into focus and triggers staggered card pop-ups
+  // Smooth GPU-friendly arrival synced with Splash logo flying straight into the top-left corner
   const triggerHomeWarpArrival = () => {
     setHomeRevealTrigger(prev => prev + 1);
-    homeRevealScale.setValue(0.98);
+    homeRevealScale.setValue(1);
     homeRevealOpacity.setValue(0);
-    Animated.parallel([
-      Animated.timing(homeRevealScale, {
-        toValue: 1,
-        duration: 280,
-        easing: Easing.out(Easing.cubic),
-        useNativeDriver: true,
-      }),
-      Animated.timing(homeRevealOpacity, {
-        toValue: 1,
-        duration: 240,
-        easing: Easing.out(Easing.cubic),
-        useNativeDriver: true,
-      }),
-    ]).start();
+    Animated.timing(homeRevealOpacity, {
+      toValue: 1,
+      duration: 340,
+      easing: Easing.out(Easing.cubic),
+      useNativeDriver: true,
+    }).start();
   };
 
   const replayWelcomeSplash = () => {
-    homeRevealScale.setValue(0.96);
+    homeRevealScale.setValue(1);
     homeRevealOpacity.setValue(0);
     setShowWelcomeSplash(true);
   };
@@ -408,13 +454,14 @@ function QuizNoteRoot() {
     }
 
     const notReady = baseQuestions.filter(q => !isQuestionReady(q));
-    if (notReady.length > 0) {
+    const isPreviewStudy = notReady.length > 0 && notReady.length === baseQuestions.length;
+    if (notReady.length > 0 && !isPreviewStudy) {
       showToast(
-        `Còn ${notReady.length} câu hỏi chưa có đáp án đúng. Hãy hoàn thiện trước khi làm bài!`,
-        'error'
+        `Còn ${notReady.length} câu chưa có đáp án đúng — mở chế độ Đọc & Tự nháp (có thể dùng AI tự giải)!`,
+        'success'
       );
-      if (!isCustomMix) setEditingQuiz(quiz);
-      return;
+    } else if (isPreviewStudy) {
+      showToast('Đang mở chế độ Đọc đề & Tự nháp (chưa gắn đáp án)', 'success');
     }
 
     let workingQuestions: Question[] = baseQuestions.map(q => ({
@@ -423,11 +470,11 @@ function QuizNoteRoot() {
       matchingPairs: q.matchingPairs ? q.matchingPairs.map(p => ({ ...p })) : undefined,
     }));
 
-    if (quiz.shuffleQuestions && !customQuestions) {
+    if (quiz.shuffleQuestions && !customQuestions && !isPreviewStudy) {
       workingQuestions = shuffleArray(workingQuestions);
     }
 
-    if (quiz.shuffleOptions) {
+    if (quiz.shuffleOptions && !isPreviewStudy) {
       workingQuestions = workingQuestions.map(q => {
         if ((q.type || 'multiple_choice') === 'multiple_choice') {
           return { ...q, options: shuffleArray(q.options) };
@@ -440,10 +487,98 @@ function QuizNoteRoot() {
     setActiveDraftForResume(null);
     setExamSession({
       quiz,
-      mode: modeOverride ?? quiz.defaultMode,
+      mode: isPreviewStudy || notReady.length > 0 ? 'practice' : modeOverride ?? quiz.defaultMode,
       questions: workingQuestions,
       isCustomMix,
+      isPreviewStudy: isPreviewStudy || notReady.length > 0,
     });
+  };
+
+  const handleStartFlashcards = (
+    titleLabel: string,
+    qs: Question[],
+    subjectObj?: Subject,
+    sourceQuiz?: Quiz
+  ) => {
+    if (qs.length === 0) {
+      showToast('Chưa có câu hỏi nào để mở Flashcard!', 'error');
+      return;
+    }
+    haptics.playSelect();
+    setFlashcardSession({
+      title: titleLabel,
+      subject: subjectObj,
+      sourceQuiz,
+      questions: qs,
+    });
+  };
+
+  const handleRateFlashcard = async (card: Question, known: boolean) => {
+    const now = Date.now();
+    const targetQuizId = card.sourceQuizId || flashcardSession?.sourceQuiz?.id;
+    const updatedBatch: Quiz[] = [];
+
+    const nextQuizzes = quizzes.map(qz => {
+      if (targetQuizId && qz.id !== targetQuizId) return qz;
+      let hit = false;
+      const nextQs = qz.questions.map(q => {
+        if (q.id !== card.id) return q;
+        hit = true;
+        return applySpacedRepetitionResult(q, known, now);
+      });
+      if (!hit) return qz;
+      const updated = { ...qz, questions: nextQs, updatedAt: now };
+      updatedBatch.push(updated);
+      return updated;
+    });
+
+    if (updatedBatch.length > 0) {
+      setQuizzes(nextQuizzes);
+      await storageService.saveQuizzesBatch(updatedBatch);
+    }
+  };
+
+  const handleSaveFlashcardExplanation = async (qId: string, explanation: string) => {
+    const now = Date.now();
+    const updatedBatch: Quiz[] = [];
+    const nextQuizzes = quizzes.map(qz => {
+      let hit = false;
+      const nextQs = qz.questions.map(q => {
+        if (q.id !== qId) return q;
+        hit = true;
+        return { ...q, explanation };
+      });
+      if (!hit) return qz;
+      const updated = { ...qz, questions: nextQs, updatedAt: now };
+      updatedBatch.push(updated);
+      return updated;
+    });
+    if (updatedBatch.length > 0) {
+      setQuizzes(nextQuizzes);
+      await storageService.saveQuizzesBatch(updatedBatch);
+      showToast('Đã lưu lời giải AI vào câu hỏi!');
+    }
+  };
+
+  const handlePracticeByTag = (tag: string, tagQuestions: Question[], subjectId?: string) => {
+    if (tagQuestions.length === 0) {
+      showToast(`Chưa có câu hỏi hoàn chỉnh nào thuộc dạng #${tag}`, 'error');
+      return;
+    }
+    const virtualQuiz: Quiz = {
+      id: generateId(),
+      subjectId: subjectId || tagQuestions[0].sourceQuizId || '',
+      title: `Luyện dạng bài #${tag} (${tagQuestions.length} câu)`,
+      description: `Tập trung ôn các câu thuộc chủ đề #${tag}.`,
+      timeLimitMinutes: Math.max(10, Math.ceil(tagQuestions.length * 0.9)),
+      defaultMode: 'practice',
+      shuffleQuestions: false,
+      shuffleOptions: false,
+      questions: tagQuestions,
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    };
+    startQuizSession(virtualQuiz, 'practice', tagQuestions, true);
   };
 
   const handleResumeExamDraft = () => {
@@ -514,6 +649,92 @@ function QuizNoteRoot() {
         questions: finishedSession.questions,
       },
     });
+  };
+
+  const handleCommitHomeQuickImport = async (payload: SmartImportCommitPayload) => {
+    let targetSubId = payload.targetSubjectId || 'NEW';
+    if (targetSubId === 'NEW') {
+      const newSub: Subject = {
+        id: generateId(),
+        name: payload.newSubjectName || payload.suggestedTitle || 'Môn học mới',
+        icon: 'book-outline',
+        color: SUBJECT_COLORS[subjects.length % SUBJECT_COLORS.length] || colors.primary,
+        createdAt: Date.now(),
+      };
+      await storageService.saveSubject(newSub);
+      targetSubId = newSub.id;
+    }
+
+    const baseTitle = payload.suggestedTitle || payload.newSubjectName || 'Bộ đề nhập mới';
+    const now = Date.now();
+    const toSave: Quiz[] = [];
+
+    if (payload.splitMode === 'chapters' && payload.chapters && payload.chapters.length >= 2) {
+      payload.chapters.forEach((ch, idx) => {
+        const slice = payload.questions.slice(ch.startIndex, ch.endIndex);
+        if (slice.length === 0) return;
+        toSave.push({
+          id: generateId(),
+          subjectId: targetSubId,
+          title: ch.title,
+          description: `Tách tự động từ ${baseTitle}`,
+          timeLimitMinutes: Math.max(10, Math.ceil(slice.length * 0.85)),
+          defaultMode: 'practice',
+          shuffleQuestions: false,
+          shuffleOptions: false,
+          questions: slice,
+          createdAt: now + idx,
+          updatedAt: now + idx,
+        });
+      });
+    } else if (payload.splitMode === 'chunk' && payload.chunkSize && payload.questions.length > payload.chunkSize) {
+      const totalParts = Math.ceil(payload.questions.length / payload.chunkSize);
+      for (let i = 0; i < totalParts; i++) {
+        const start = i * payload.chunkSize;
+        const slice = payload.questions.slice(start, start + payload.chunkSize);
+        toSave.push({
+          id: generateId(),
+          subjectId: targetSubId,
+          title: `${baseTitle} — Phần ${i + 1}/${totalParts} (Câu ${start + 1}–${start + slice.length})`,
+          description: 'Nhập nhanh qua Smart Import 2.0',
+          timeLimitMinutes: Math.max(10, Math.ceil(slice.length * 0.85)),
+          defaultMode: 'practice',
+          shuffleQuestions: false,
+          shuffleOptions: false,
+          questions: slice,
+          createdAt: now + i,
+          updatedAt: now + i,
+        });
+      }
+    } else {
+      toSave.push({
+        id: generateId(),
+        subjectId: targetSubId,
+        title: baseTitle,
+        description: `Nhập nhanh qua Smart Import 2.0 (${payload.questions.length} câu)`,
+        timeLimitMinutes: Math.max(15, Math.ceil(payload.questions.length * 0.85)),
+        defaultMode: 'practice',
+        shuffleQuestions: false,
+        shuffleOptions: false,
+        questions: payload.questions,
+        createdAt: now,
+        updatedAt: now,
+      });
+    }
+
+    await storageService.saveQuizzesBatch(toSave);
+    await reloadAllData();
+    triggerBackgroundCloudSync();
+    setQuickImportState({ open: false });
+    setTransitionDir('left');
+    setActiveTab('exam');
+    setSelectedSubjectId(targetSubId);
+    haptics.playCorrect();
+    showToast(
+      toSave.length > 1
+        ? `Đã tạo ${toSave.length} bộ đề (${payload.questions.length} câu) vào Book!`
+        : `Đã lưu bộ đề "${toSave[0].title}" (${payload.questions.length} câu)!`
+    );
   };
 
   const handleConfirmImportSharedQuiz = async (targetSubjectId: string | 'NEW') => {
@@ -625,7 +846,62 @@ function QuizNoteRoot() {
           onSaveQuizzesBatch={handleSaveQuizzesBatch}
           showToast={showToast}
         />
-        <ToastBanner toast={toast} colors={colors} />
+        {quickImportState.open && (
+        <SmartImportWorkbenchModal
+          visible={quickImportState.open}
+          mode="home_quick_import"
+          colors={colors}
+          subjects={subjects}
+          initialRawText={quickImportState.rawText}
+          initialFileName={quickImportState.fileName}
+          initialPreParsed={quickImportState.preParsed}
+          initialExtractedImages={quickImportState.extractedImages}
+          onClose={() => setQuickImportState({ open: false })}
+          onCommitImport={handleCommitHomeQuickImport}
+          showToast={showToast}
+        />
+      )}
+
+      <ToastBanner toast={toast} colors={colors} />
+      </ScreenTransition>
+    );
+  }
+
+  if (flashcardSession) {
+    return (
+      <ScreenTransition
+        transitionKey={`fc-${flashcardSession.title}`}
+        direction="up"
+        style={{ backgroundColor: colors.bg }}
+      >
+        <StatusBar style={isDark ? 'light' : 'dark'} />
+        <FlashcardScreen
+          session={flashcardSession}
+          colors={colors}
+          onRateCard={handleRateFlashcard}
+          onSaveExplanation={handleSaveFlashcardExplanation}
+          onExit={() => {
+            setFlashcardSession(null);
+            triggerBackgroundCloudSync();
+          }}
+        />
+        {quickImportState.open && (
+        <SmartImportWorkbenchModal
+          visible={quickImportState.open}
+          mode="home_quick_import"
+          colors={colors}
+          subjects={subjects}
+          initialRawText={quickImportState.rawText}
+          initialFileName={quickImportState.fileName}
+          initialPreParsed={quickImportState.preParsed}
+          initialExtractedImages={quickImportState.extractedImages}
+          onClose={() => setQuickImportState({ open: false })}
+          onCommitImport={handleCommitHomeQuickImport}
+          showToast={showToast}
+        />
+      )}
+
+      <ToastBanner toast={toast} colors={colors} />
       </ScreenTransition>
     );
   }
@@ -654,6 +930,11 @@ function QuizNoteRoot() {
             handleDiscardExamDraft();
             setExamSession(null);
           }}
+          onOpenEditor={qz => {
+            setExamSession(null);
+            setActiveDraftForResume(null);
+            setEditingQuiz(qz);
+          }}
           onUpdateQuizMeta={async updatedQuiz => {
             if (!examSession.isCustomMix) {
               await storageService.saveQuiz(updatedQuiz);
@@ -662,7 +943,23 @@ function QuizNoteRoot() {
           }}
           onComplete={handleCompleteExam}
         />
-        <ToastBanner toast={toast} colors={colors} />
+        {quickImportState.open && (
+        <SmartImportWorkbenchModal
+          visible={quickImportState.open}
+          mode="home_quick_import"
+          colors={colors}
+          subjects={subjects}
+          initialRawText={quickImportState.rawText}
+          initialFileName={quickImportState.fileName}
+          initialPreParsed={quickImportState.preParsed}
+          initialExtractedImages={quickImportState.extractedImages}
+          onClose={() => setQuickImportState({ open: false })}
+          onCommitImport={handleCommitHomeQuickImport}
+          showToast={showToast}
+        />
+      )}
+
+      <ToastBanner toast={toast} colors={colors} />
       </ScreenTransition>
     );
   }
@@ -716,6 +1013,10 @@ function QuizNoteRoot() {
             onDeleteQuiz={handleDeleteQuiz}
             onShareQuiz={qz => setSharingQuiz(qz)}
             onStartQuiz={startQuizSession}
+            onStartFlashcards={(titleLabel, qs, sourceQuiz) =>
+              handleStartFlashcards(titleLabel, qs, selectedSubject, sourceQuiz)
+            }
+            onPracticeTag={(tag, qs) => handlePracticeByTag(tag, qs, selectedSubject.id)}
             onUpdateSubjectExamDate={handleUpdateSubjectExamDate}
             onOpenSpotlight={() => setSpotlightOpen(true)}
             onToggleThemeRipple={origin =>
@@ -749,6 +1050,7 @@ function QuizNoteRoot() {
           onUpdateSubjectExamDate={handleUpdateSubjectExamDate}
           onStartKpiSession={startQuizSession}
           onOpenRevision={() => switchTab('revision')}
+          onOpenQuickImport={() => setQuickImportState({ open: true })}
           onOpenScanQR={() => setScanQrOpen(true)}
           onOpenSpotlight={() => setSpotlightOpen(true)}
           onToggleThemeRipple={origin =>
@@ -781,6 +1083,7 @@ function QuizNoteRoot() {
           subjects={subjects}
           colors={colors}
           onStartRevisionQuiz={(qz, qs) => startQuizSession(qz, 'practice', qs, true)}
+          onStartFlashcards={(titleLabel, qs) => handleStartFlashcards(titleLabel, qs)}
           onOpenSpotlight={() => setSpotlightOpen(true)}
           onToggleThemeRipple={toggleDarkLightWithRipple}
           onOpenScanQR={() => setScanQrOpen(true)}
@@ -808,6 +1111,7 @@ function QuizNoteRoot() {
           showToast('Đã xóa lượt làm bài');
         }}
         onSelectSubject={openSubject}
+        onPracticeTag={(tag, qs) => handlePracticeByTag(tag, qs)}
         onOpenSpotlight={() => setSpotlightOpen(true)}
         onToggleThemeRipple={toggleDarkLightWithRipple}
         onOpenScanQR={() => setScanQrOpen(true)}
@@ -830,46 +1134,81 @@ function QuizNoteRoot() {
         ]}
       >
         <View style={styles.bodyRow}>
-          {/* Full-Bleed Edge-to-Edge Content Canvas (Zero top/bottom ScrollView clipping!) */}
-          <ScreenTransition
-            transitionKey={screenKey}
-            direction={transitionDir}
-          >
-            {renderActiveContent()}
-          </ScreenTransition>
-
-          {/* Soft Feathered Top Status-Bar Scrim so scrolling text melts gently behind clock/notch */}
-          {insets.top > 0 && (
-            <LinearGradient
-              pointerEvents="none"
-              colors={[
-                hexToRgba(colors.bg, 0.92),
-                hexToRgba(colors.bg, 0.42),
-                hexToRgba(colors.bg, 0),
-              ]}
-              locations={[0, 0.62, 1]}
-              style={{
-                position: 'absolute',
-                top: 0,
-                left: 0,
-                right: 0,
-                height: insets.top + 16,
-                zIndex: 40,
+          {showDesktopSidebar && (
+            <EditorialSidebar
+              tabs={NAV_TABS}
+              activeTab={settingsOpen ? 'settings' : activeTab}
+              subjects={subjects}
+              quizzes={quizzes}
+              selectedSubjectId={selectedSubjectId}
+              revisionBadgeCount={revisionBadgeCount}
+              colors={colors}
+              onSelectTab={tab => {
+                if (tab === 'exam') setSelectedSubjectId(null);
+                switchTab(tab);
               }}
+              onSelectSubject={subId => {
+                setActiveTab('exam');
+                openSubject(subId);
+              }}
+              onOpenSpotlight={() => setSpotlightOpen(true)}
+              onOpenQuickImport={() => setQuickImportState({ open: true })}
+              onToggleThemeRipple={origin =>
+                handleThemeChangeWithRipple(
+                  {
+                    themeId: isDark ? lastLightThemeRef.current : 'oled-obsidian',
+                    theme: isDark ? 'light' : 'dark',
+                  },
+                  origin
+                )
+              }
             />
           )}
+
+          {/* Full-Bleed Edge-to-Edge Content Canvas */}
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <ScreenTransition
+              transitionKey={screenKey}
+              direction={transitionDir}
+            >
+              {renderActiveContent()}
+            </ScreenTransition>
+
+            {/* Soft Feathered Top Status-Bar Scrim so scrolling text melts gently behind clock/notch */}
+            {insets.top > 0 && (
+              <LinearGradient
+                pointerEvents="none"
+                colors={[
+                  hexToRgba(colors.bg, 0.92),
+                  hexToRgba(colors.bg, 0.42),
+                  hexToRgba(colors.bg, 0),
+                ]}
+                locations={[0, 0.62, 1]}
+                style={{
+                  position: 'absolute',
+                  top: 0,
+                  left: 0,
+                  right: 0,
+                  height: insets.top + 16,
+                  zIndex: 40,
+                }}
+              />
+            )}
+          </View>
         </View>
 
-        {/* Floating Apple Liquid-Glass Pill Dock + Detached Spotlight Search Orb */}
-        <FloatingGlassDock
-          tabs={NAV_TABS}
-          activeTab={settingsOpen ? 'settings' : activeTab}
-          colors={colors}
-          revisionBadgeCount={revisionBadgeCount}
-          onSelectTab={switchTab}
-          onOpenSpotlight={() => setSpotlightOpen(true)}
-          spotlightOpen={spotlightOpen}
-        />
+        {/* Mobile / Portrait Slim Bottom Dock (hidden when Desktop/iPad Sidebar is active) */}
+        {!showDesktopSidebar && (
+          <FloatingGlassDock
+            tabs={NAV_TABS}
+            activeTab={settingsOpen ? 'settings' : activeTab}
+            colors={colors}
+            revisionBadgeCount={revisionBadgeCount}
+            onSelectTab={switchTab}
+            onOpenSpotlight={() => setSpotlightOpen(true)}
+            spotlightOpen={spotlightOpen}
+          />
+        )}
 
       {/* macOS Spotlight Global Search Modal */}
       <SpotlightSearchModal
@@ -885,6 +1224,7 @@ function QuizNoteRoot() {
         onNavigateTab={switchTab}
         onOpenSettings={() => setSettingsOpen(true)}
         onOpenScanQR={() => setScanQrOpen(true)}
+        onOpenQuickImport={() => setQuickImportState({ open: true })}
         onToggleDarkLight={() =>
           handleThemeChangeWithRipple({
             themeId: isDark ? lastLightThemeRef.current : 'oled-obsidian',
@@ -944,6 +1284,22 @@ function QuizNoteRoot() {
         />
       )}
 
+      {quickImportState.open && (
+        <SmartImportWorkbenchModal
+          visible={quickImportState.open}
+          mode="home_quick_import"
+          colors={colors}
+          subjects={subjects}
+          initialRawText={quickImportState.rawText}
+          initialFileName={quickImportState.fileName}
+          initialPreParsed={quickImportState.preParsed}
+          initialExtractedImages={quickImportState.extractedImages}
+          onClose={() => setQuickImportState({ open: false })}
+          onCommitImport={handleCommitHomeQuickImport}
+          showToast={showToast}
+        />
+      )}
+
       <ToastBanner toast={toast} colors={colors} />
       </Animated.View>
 
@@ -961,7 +1317,7 @@ function QuizNoteRoot() {
       {/* Apple Celestial Silk Veil Theme Transition Overlay */}
       <ThemeTransitionOverlay ref={themeRippleRef} />
 
-      {/* Web-Only Global Drag & Drop Importer (.docx / .pdf / .txt / .json) */}
+      {/* Web-Only Global Drag & Drop Importer (.docx / .xlsx / .csv / .pdf / .txt / .json) */}
       <WebDropZoneOverlay
         colors={colors}
         disabled={Boolean(examSession)}
@@ -973,6 +1329,16 @@ function QuizNoteRoot() {
           showToast(
             `Đã khôi phục ${parsed.subjects.length} môn & ${parsed.quizzes.length} bộ đề!`
           );
+        }}
+        onDropForWorkbench={dropPayload => {
+          haptics.playCorrect();
+          setQuickImportState({
+            open: true,
+            rawText: dropPayload.rawText,
+            fileName: dropPayload.fileName,
+            preParsed: dropPayload.preParsed,
+            extractedImages: dropPayload.extractedImages,
+          });
         }}
         onImportQuizDraft={async (draftQuiz, parsedCount, warning) => {
           let targetSubId = draftQuiz.subjectId;

@@ -2,9 +2,11 @@
 // Assumed Data Model — "Quizzz" Study App (Expo React Native + Web)
 // ===============================================================
 //
-// All user data is strictly isolated per authenticated user under
-// `users/{userId}` and its subcollections. No collection is publicly
-// readable or writable, and no user may access another user's data.
+// All personal user data is strictly isolated per authenticated user under
+// `users/{userId}` and its subcollections. No user may access another user's
+// private data. In addition, `shared_quizzes/{shareCode}` stores immutable
+// quiz snapshots explicitly published by authenticated users for sharing via
+// unguessable share codes (direct `get` only; `list` is strictly denied).
 //
 // Architectural Note:
 // - Subcollection rules (`subjects`, `quizzes`, `attempts`) intentionally do
@@ -83,6 +85,24 @@
 //   - questionTimes: map (optional, size <= 1000)
 //   - bookmarkedIds: list (optional, size <= 1000)
 //   - revisionIds: list (optional, size <= 1000)
+//
+// ---------------------------------------------------------------
+// Collection: shared_quizzes
+// Document ID: {shareCode} (8..32 alphanumeric chars: ^[A-Za-z0-9]{8,32}$)
+// Purpose: Immutable cloud-shared quiz snapshot fetched by exact shareCode
+// Access: Public `get` by exact shareCode; `list` and `update` denied;
+//         authenticated `create` (ownerUid == auth.uid); owner-only `delete`
+// Fields:
+//   - code: string (required, immutable, == shareCode, 8..32 alphanumeric chars)
+//   - ownerUid: string (required, immutable, == request.auth.uid, 1..128 chars)
+//   - subjectName: string (required, 1..200 chars)
+//   - subjectIcon: string (optional, 0..60 chars)
+//   - subjectColor: string (optional, 0..32 chars)
+//   - title: string (required, 1..300 chars)
+//   - description: string (optional, 0..2000 chars)
+//   - timeLimitMinutes: number (optional, >= 0)
+//   - questions: list (required, size 1..500)
+//   - createdAt: number (required, immutable, >= 0)
 //
 // ===============================================================
 
@@ -176,6 +196,11 @@ service cloud.firestore {
     // Validate allowed quiz/attempt modes
     function isValidExamMode(val) {
       return val is string && val in ['practice', 'exam'];
+    }
+
+    // Validate cloud share code format (8..32 alphanumeric chars)
+    function isValidShareCode(code) {
+      return code is string && code.matches('^[A-Za-z0-9]{8,32}$');
     }
 
     // ===============================================================
@@ -325,6 +350,43 @@ service cloud.firestore {
              isOptionalList(data, 'revisionIds', 1000);
     }
 
+    function isValidSharedQuiz(data, shareCode) {
+      return isValidShareCode(shareCode) &&
+             hasOnlyAllowedFields(data, [
+               'code',
+               'ownerUid',
+               'subjectName',
+               'subjectIcon',
+               'subjectColor',
+               'title',
+               'description',
+               'timeLimitMinutes',
+               'questions',
+               'createdAt'
+             ]) &&
+             hasRequiredFields(data, [
+               'code',
+               'ownerUid',
+               'subjectName',
+               'title',
+               'questions',
+               'createdAt'
+             ]) &&
+             isStringInRange(data.code, 8, 32) &&
+             data.code == shareCode &&
+             isStringInRange(data.ownerUid, 1, 128) &&
+             isStringInRange(data.subjectName, 1, 200) &&
+             isOptionalString(data, 'subjectIcon', 60) &&
+             isOptionalString(data, 'subjectColor', 32) &&
+             isStringInRange(data.title, 1, 300) &&
+             isOptionalString(data, 'description', 2000) &&
+             isOptionalNonNegativeNumber(data, 'timeLimitMinutes') &&
+             data.questions is list &&
+             data.questions.size() >= 1 &&
+             data.questions.size() <= 500 &&
+             isNonNegativeNumber(data.createdAt);
+    }
+
     // ===============================================================
     // Default Deny Everything
     // ===============================================================
@@ -375,6 +437,26 @@ service cloud.firestore {
                          areImmutableFieldsUnchanged(['id', 'createdAt']);
         allow delete: if isOwner(userId);
       }
+    }
+
+    // ===============================================================
+    // Cloud-Shared Quizzes (Immutable Snapshots by Unguessable Code)
+    // ===============================================================
+
+    match /shared_quizzes/{shareCode} {
+      // Anyone holding the exact unguessable shareCode link can fetch that single quiz
+      allow get: if true;
+      // Never allow enumerating or querying the shared_quizzes collection
+      allow list: if false;
+      // Only authenticated users can publish valid shared quizzes under their own UID
+      allow create: if isAuthenticated() &&
+                       isValidSharedQuiz(request.resource.data, shareCode) &&
+                       request.resource.data.ownerUid == request.auth.uid;
+      // Immutable snapshots — sharing again creates a brand-new shareCode
+      allow update: if false;
+      // Only the original publisher can revoke/delete their shared quiz
+      allow delete: if isAuthenticated() &&
+                       resource.data.ownerUid == request.auth.uid;
     }
   }
 }

@@ -28,6 +28,7 @@ import {
   THINKING_LEVEL_META,
 } from '../services/geminiAi';
 import { haptics } from '../utils/haptics';
+import { SpringModalCard, ShimmerSweep } from './AnimatedPrimitives';
 
 export interface AiTutorContext {
   question: Question;
@@ -379,7 +380,7 @@ export function AiTutorModal({
         )}
         <Pressable style={styles.absFill} onPress={onClose} />
 
-        <View
+        <SpringModalCard
           style={[
             styles.sheet,
             isTablet ? styles.sheetTablet : styles.sheetMobile,
@@ -525,11 +526,28 @@ export function AiTutorModal({
                   ) : (
                     <View style={styles.assistantBlock}>
                       {msg.streaming && !msg.text ? (
-                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 9, paddingVertical: 6 }}>
-                          <ActivityIndicator size="small" color={colors.textMuted} />
-                          <Text style={{ fontSize: 13.5, color: colors.textMuted }}>
-                            Đang phân tích...
-                          </Text>
+                        <View
+                          style={{
+                            width: '100%',
+                            gap: 8,
+                            padding: 12,
+                            borderRadius: 14,
+                            backgroundColor: softPillSurface,
+                            overflow: 'hidden',
+                          }}
+                        >
+                          <ShimmerSweep
+                            active
+                            tint={colors.isDark ? 'rgba(255,255,255,0.10)' : 'rgba(255,255,255,0.72)'}
+                          />
+                          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                            <ActivityIndicator size="small" color={colors.primary} />
+                            <Text style={{ fontSize: 13, fontWeight: '600', color: colors.textSecondary }}>
+                              Đang suy luận & giải thích...
+                            </Text>
+                          </View>
+                          <View style={{ height: 9, width: '78%', borderRadius: 5, backgroundColor: colors.separator }} />
+                          <View style={{ height: 9, width: '56%', borderRadius: 5, backgroundColor: colors.separator }} />
                         </View>
                       ) : (
                         <FormattedProse
@@ -663,7 +681,7 @@ export function AiTutorModal({
               </Pressable>
             </View>
           </View>
-        </View>
+        </SpringModalCard>
       </KeyboardAvoidingView>
     </Modal>
   );

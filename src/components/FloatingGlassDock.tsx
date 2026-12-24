@@ -184,13 +184,12 @@ export function FloatingGlassDock({
     Platform.OS === 'web'
       ? ({
           backgroundColor: hexToRgba(colors.card, colors.isDark ? 0.94 : 0.92),
-          borderWidth: 1,
-          borderColor: dockBorderColor,
-          backdropFilter: 'blur(16px) saturate(140%)',
-          WebkitBackdropFilter: 'blur(16px) saturate(140%)',
+          borderWidth: 0,
+          backdropFilter: 'blur(18px) saturate(150%)',
+          WebkitBackdropFilter: 'blur(18px) saturate(150%)',
           boxShadow: colors.isDark
-            ? '0 14px 34px -4px rgba(0, 0, 0, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.08)'
-            : '0 12px 30px -4px rgba(15, 23, 42, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.85)',
+            ? '0 14px 34px -4px rgba(0, 0, 0, 0.72)'
+            : '0 12px 30px -4px rgba(0, 0, 0, 0.14)',
         } as unknown as ViewStyle)
       : undefined;
 
@@ -213,8 +212,7 @@ export function FloatingGlassDock({
             ? webDockSatin
             : {
                 backgroundColor: nativeDockBg,
-                borderWidth: 1,
-                borderColor: dockBorderColor,
+                borderWidth: 0,
                 shadowColor: '#000',
                 shadowOffset: { width: 0, height: 8 },
                 shadowOpacity: colors.isDark ? 0.45 : 0.14,

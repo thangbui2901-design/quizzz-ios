@@ -17,6 +17,7 @@ import * as Clipboard from 'expo-clipboard';
 import Ionicons from './AppIcon';
 import { AppColors, MODAL_SUPPORTED_ORIENTATIONS, TYPO, hexToRgba, softShadow } from '../theme/theme';
 import { decodeQuizFromShareString, DecodedSharedQuiz } from '../utils/shareCodec';
+import { firebaseSyncService } from '../services/firebaseSync';
 import { HoverPillButton } from './LuxuryPrimitives';
 import { SlidingSegmentedControl } from './AnimatedPrimitives';
 import { haptics } from '../utils/haptics';
@@ -107,19 +108,42 @@ export function ScanQRModal({
     return decodeQuizFromShareString(pastedText);
   }, [pastedText]);
 
-  const handleDecodeRaw = (raw: string) => {
-    const decoded = decodeQuizFromShareString(raw);
-    if (!decoded) {
-      haptics.playWrong();
-      showToast('Mã QR hoặc đường dẫn chia sẻ không hợp lệ!', 'error');
+  const handleDecodeRaw = async (raw: string) => {
+    const trimmed = raw.trim();
+    const decoded = decodeQuizFromShareString(trimmed);
+    if (decoded) {
+      haptics.playCorrect();
       setScanned(false);
+      setPastedText('');
+      onClose();
+      onDecodedQuiz(decoded);
       return;
     }
-    haptics.playCorrect();
+
+    // Fallback: Check if it's a Cloud Share link (?share=CODE) or 8..32-char cloud share code
+    if (/[?&]share=[A-Za-z0-9_-]{8,32}/i.test(trimmed) || /^[A-Z0-9_-]{8,16}$/i.test(trimmed)) {
+      try {
+        const cloudDecoded = await firebaseSyncService.fetchSharedQuiz(trimmed);
+        haptics.playCorrect();
+        setScanned(false);
+        setPastedText('');
+        onClose();
+        onDecodedQuiz(cloudDecoded);
+        return;
+      } catch (err: unknown) {
+        haptics.playWrong();
+        showToast(
+          err instanceof Error ? err.message : 'Không tải được bộ đề từ Cloud Share!',
+          'error'
+        );
+        setScanned(false);
+        return;
+      }
+    }
+
+    haptics.playWrong();
+    showToast('Mã QR hoặc đường dẫn chia sẻ không hợp lệ!', 'error');
     setScanned(false);
-    setPastedText('');
-    onClose();
-    onDecodedQuiz(decoded);
   };
 
   const handlePasteClipboard = async () => {
