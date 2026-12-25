@@ -533,6 +533,9 @@ export function SmartImportWorkbenchModal({
             {
               backgroundColor: colors.card,
               maxWidth: isTablet ? 700 : 520,
+              padding: isTablet ? 24 : 16,
+              gap: isTablet ? 16 : 12,
+              overflow: 'hidden',
             },
             Platform.OS === 'web'
               ? ({
@@ -584,10 +587,15 @@ export function SmartImportWorkbenchModal({
           {/* macOS / iPadOS Floating Sliding Segmented Tab Bar */}
           <SlidingSegmentedControl
             options={[
-              { id: 'input', label: 'File / Văn bản' },
-              { id: 'preview', label: `Xem trước (${workingStats.total})` },
-              { id: 'ocr', label: 'Quét OCR' },
-              { id: 'ai', label: 'Trợ lý AI' },
+              { id: 'input', label: isTablet ? 'File / Văn bản' : 'Nhập đề' },
+              {
+                id: 'preview',
+                label: isTablet
+                  ? `Xem trước (${workingStats.total})`
+                  : `Xem (${workingStats.total})`,
+              },
+              { id: 'ocr', label: isTablet ? 'Quét OCR' : 'OCR' },
+              { id: 'ai', label: isTablet ? 'Trợ lý AI' : 'AI' },
             ]}
             value={activeTab}
             onChange={setActiveTab}
@@ -595,15 +603,19 @@ export function SmartImportWorkbenchModal({
             activeBg={colors.card}
             activeTextColor={colors.text}
             inactiveTextColor={colors.textSecondary}
-            height={36}
+            height={isTablet ? 36 : 34}
             padding={4}
             borderRadius={14}
-            fontSize={13}
+            fontSize={isTablet ? 13 : 12}
           />
 
           {/* TAB 1: FILE / TEXT INPUT */}
           {activeTab === 'input' && (
-            <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ gap: 14 }}>
+            <ScrollView
+              style={{ flexShrink: 1 }}
+              showsVerticalScrollIndicator={false}
+              contentContainerStyle={{ gap: 14, paddingBottom: 4 }}
+            >
               {/* Clean Tactile File Drop / Picker Row */}
               <Pressable
                 onPress={() => {
@@ -937,7 +949,11 @@ export function SmartImportWorkbenchModal({
 
           {/* TAB 2: INTERACTIVE LIVE PREVIEW WORKBENCH */}
           {activeTab === 'preview' && (
-            <View style={{ flex: 1, gap: 10 }}>
+            <ScrollView
+              style={{ flexShrink: 1 }}
+              showsVerticalScrollIndicator={false}
+              contentContainerStyle={{ gap: 10, paddingBottom: 4 }}
+            >
               {/* Home Mode: Target Book Picker */}
               {mode === 'home_quick_import' && (
                 <View style={[styles.targetBookBox, { backgroundColor: colors.cardAlt }]}>
@@ -1174,11 +1190,7 @@ export function SmartImportWorkbenchModal({
                   </Text>
                 </View>
               ) : (
-                <ScrollView
-                  style={{ maxHeight: isTablet ? 360 : 300 }}
-                  showsVerticalScrollIndicator={false}
-                  contentContainerStyle={{ gap: 10, paddingBottom: 8 }}
-                >
+                <View style={{ gap: 10, paddingBottom: 4 }}>
                   {filteredPreviewItems.slice(0, 120).map(({ q, idx }) => {
                     const statusColor = q.hasWarning
                       ? colors.danger
@@ -1363,14 +1375,18 @@ export function SmartImportWorkbenchModal({
                       Đang hiển thị 120 / {filteredPreviewItems.length} câu — toàn bộ {workingStats.total} câu sẽ được nhập đầy đủ.
                     </Text>
                   )}
-                </ScrollView>
+                </View>
               )}
-            </View>
+            </ScrollView>
           )}
 
           {/* TAB 3: SLIDE OCR SCANNER */}
           {activeTab === 'ocr' && (
-            <View style={{ minHeight: 340 }}>
+            <ScrollView
+              style={{ flexShrink: 1 }}
+              showsVerticalScrollIndicator={false}
+              contentContainerStyle={{ paddingBottom: 4 }}
+            >
               <SlideOcrScanner
                 colors={colors}
                 onAppendExtractedText={ocrText => {
@@ -1381,12 +1397,16 @@ export function SmartImportWorkbenchModal({
                 }}
                 showToast={showToast}
               />
-            </View>
+            </ScrollView>
           )}
 
           {/* TAB 4: AI VERBATIM EXTRACTOR & LECTURE GENERATOR */}
           {activeTab === 'ai' && (
-            <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={{ gap: 12 }}>
+            <ScrollView
+              style={{ flexShrink: 1 }}
+              showsVerticalScrollIndicator={false}
+              contentContainerStyle={{ gap: 12, paddingBottom: 4 }}
+            >
               {/* Sub-mode Toggle */}
               <View style={{ flexDirection: 'row', gap: 8 }}>
                 {(

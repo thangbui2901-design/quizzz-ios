@@ -876,6 +876,7 @@ export function HomeScreen({
             }}
             style={({ pressed }) => [
               styles.resumeHeroCard,
+              !isTablet && styles.resumeHeroCardMobile,
               {
                 backgroundColor: colors.isDark ? '#16161E' : '#FFFFFF',
                 transform: [{ scale: pressed ? 0.992 : 1 }],
@@ -927,191 +928,382 @@ export function HomeScreen({
             />
 
             {/* Subtle architectural watermark glyph */}
-            <View pointerEvents="none" style={styles.resumeWatermark}>
+            <View
+              pointerEvents="none"
+              style={[
+                styles.resumeWatermark,
+                !isTablet && { right: -12, bottom: -18 },
+              ]}
+            >
               <Ionicons
                 name={draftIcon}
-                size={104}
+                size={isTablet ? 104 : 88}
                 color={hexToRgba(draftAccent, colors.isDark ? 0.08 : 0.06)}
               />
             </View>
 
-            {/* Glossy layered iOS subject icon squircle */}
-            <View
-              style={[
-                styles.resumeHeroSquircle,
-                {
-                  backgroundColor: draftAccent,
-                  ...softShadow(colors.isDark, 'sm'),
-                },
-                Platform.OS === 'web'
-                  ? ({
-                      boxShadow: `0 8px 20px -4px ${hexToRgba(draftAccent, 0.45)}`,
-                    } as unknown as ViewStyle)
-                  : undefined,
-              ]}
-            >
-              <LinearGradient
-                pointerEvents="none"
-                colors={['rgba(255,255,255,0.28)', 'rgba(255,255,255,0)', 'rgba(0,0,0,0.14)']}
-                start={{ x: 0, y: 0 }}
-                end={{ x: 1, y: 1 }}
-                style={StyleSheet.absoluteFill}
-              />
-              <Ionicons name={draftIcon} size={24} color="#FFFFFF" />
-            </View>
-
-            {/* Center Hierarchy: Subject Badge + Title + Live Progress Bar */}
-            <View style={{ flex: 1, minWidth: 0, gap: 6 }}>
-              <View style={styles.resumeBadgeRow}>
+            {isTablet ? (
+              <>
+                {/* Desktop / iPad: Spacious Single-Row Spotlight */}
                 <View
                   style={[
-                    styles.resumeStatusPill,
+                    styles.resumeHeroSquircle,
                     {
-                      backgroundColor: hexToRgba(
-                        draftAccent,
-                        colors.isDark ? 0.22 : 0.13
-                      ),
-                    },
-                  ]}
-                >
-                  <LivePulseDot color={draftAccent} size={6} active />
-                  <Text
-                    style={{
-                      fontSize: 10.5,
-                      fontWeight: '800',
-                      color: draftAccent,
-                      letterSpacing: 0.6,
-                    }}
-                  >
-                    ĐANG LÀM DỞ
-                  </Text>
-                </View>
-
-                {draftSubject && (
-                  <Text
-                    style={{
-                      fontSize: 12,
-                      fontWeight: '600',
-                      color: colors.textSecondary,
-                      flexShrink: 1,
-                    }}
-                    numberOfLines={1}
-                  >
-                    {draftSubject.name}
-                  </Text>
-                )}
-
-                <View
-                  style={[
-                    styles.resumeModeTag,
-                    {
-                      backgroundColor: colors.isDark
-                        ? 'rgba(255,255,255,0.07)'
-                        : 'rgba(15,23,42,0.05)',
-                    },
-                  ]}
-                >
-                  <Text style={{ fontSize: 11, fontWeight: '600', color: colors.textMuted }}>
-                    {examDraft.session.mode === 'exam' ? 'Thi thử' : 'Luyện tập'}
-                  </Text>
-                </View>
-              </View>
-
-              <Text
-                style={[styles.resumeHeroTitle, { color: colors.text }]}
-                numberOfLines={1}
-              >
-                {examDraft.session.quiz.title}
-              </Text>
-
-              <View style={styles.resumeProgressRow}>
-                <View style={{ flex: 1, maxWidth: 230 }}>
-                  <AnimatedProgressBar
-                    percent={Math.max(draftProgressPct, 4)}
-                    height={6}
-                    fillColor={draftAccent}
-                    trackColor={
-                      colors.isDark ? 'rgba(255,255,255,0.10)' : 'rgba(15,23,42,0.08)'
-                    }
-                  />
-                </View>
-                <Text
-                  style={{
-                    fontSize: 12.5,
-                    fontWeight: '600',
-                    color: colors.textSecondary,
-                    fontVariant: ['tabular-nums'],
-                  }}
-                  numberOfLines={1}
-                >
-                  Câu {examDraft.currentIndex + 1}/{draftTotalCount}
-                  <Text style={{ color: colors.textMuted, fontWeight: '500' }}>
-                    {' · '}
-                    {draftAnsweredCount} đã chọn ({draftProgressPct}%)
-                  </Text>
-                </Text>
-              </View>
-            </View>
-
-            {/* Right Tactile Controls */}
-            <View style={styles.resumeActionGroup}>
-              <Pressable
-                onPress={e => {
-                  e?.stopPropagation?.();
-                  haptics.playSelect();
-                  onResumeDraft();
-                }}
-                style={({ pressed }) => [
-                  styles.resumeCtaBtn,
-                  {
-                    backgroundColor: draftAccent,
-                    transform: [{ scale: pressed ? 0.96 : 1 }],
-                    ...softShadow(colors.isDark, 'sm'),
-                  },
-                  Platform.OS === 'web'
-                    ? ({
-                        cursor: 'pointer',
-                        boxShadow: `0 8px 18px -4px ${hexToRgba(draftAccent, 0.45)}`,
-                      } as unknown as ViewStyle)
-                    : undefined,
-                ]}
-              >
-                <LinearGradient
-                  pointerEvents="none"
-                  colors={['rgba(255,255,255,0.14)', 'rgba(0,0,0,0.16)']}
-                  start={{ x: 0, y: 0 }}
-                  end={{ x: 1, y: 1 }}
-                  style={StyleSheet.absoluteFill}
-                />
-                <Ionicons name="play" size={13} color="#FFFFFF" />
-                <Text style={styles.resumeCtaText}>Tiếp tục</Text>
-              </Pressable>
-
-              {onDiscardDraft && (
-                <Pressable
-                  hitSlop={8}
-                  onPress={e => {
-                    e?.stopPropagation?.();
-                    haptics.playSelect();
-                    onDiscardDraft();
-                  }}
-                  style={({ pressed }) => [
-                    styles.resumeDismissBtn,
-                    {
-                      backgroundColor: colors.isDark
-                        ? 'rgba(255,255,255,0.08)'
-                        : 'rgba(15,23,42,0.05)',
-                      opacity: pressed ? 0.7 : 1,
+                      backgroundColor: draftAccent,
+                      ...softShadow(colors.isDark, 'sm'),
                     },
                     Platform.OS === 'web'
-                      ? ({ cursor: 'pointer' } as unknown as ViewStyle)
+                      ? ({
+                          boxShadow: `0 8px 20px -4px ${hexToRgba(draftAccent, 0.45)}`,
+                        } as unknown as ViewStyle)
                       : undefined,
                   ]}
                 >
-                  <Ionicons name="close" size={16} color={colors.textMuted} />
+                  <LinearGradient
+                    pointerEvents="none"
+                    colors={['rgba(255,255,255,0.28)', 'rgba(255,255,255,0)', 'rgba(0,0,0,0.14)']}
+                    start={{ x: 0, y: 0 }}
+                    end={{ x: 1, y: 1 }}
+                    style={StyleSheet.absoluteFill}
+                  />
+                  <Ionicons name={draftIcon} size={24} color="#FFFFFF" />
+                </View>
+
+                <View style={{ flex: 1, minWidth: 0, gap: 6 }}>
+                  <View style={styles.resumeBadgeRow}>
+                    <View
+                      style={[
+                        styles.resumeStatusPill,
+                        {
+                          backgroundColor: hexToRgba(
+                            draftAccent,
+                            colors.isDark ? 0.22 : 0.13
+                          ),
+                        },
+                      ]}
+                    >
+                      <LivePulseDot color={draftAccent} size={6} active />
+                      <Text
+                        style={{
+                          fontSize: 10.5,
+                          fontWeight: '800',
+                          color: draftAccent,
+                          letterSpacing: 0.6,
+                        }}
+                      >
+                        ĐANG LÀM DỞ
+                      </Text>
+                    </View>
+
+                    {draftSubject && (
+                      <Text
+                        style={{
+                          fontSize: 12,
+                          fontWeight: '600',
+                          color: colors.textSecondary,
+                          flexShrink: 1,
+                        }}
+                        numberOfLines={1}
+                      >
+                        {draftSubject.name}
+                      </Text>
+                    )}
+
+                    <View
+                      style={[
+                        styles.resumeModeTag,
+                        {
+                          backgroundColor: colors.isDark
+                            ? 'rgba(255,255,255,0.07)'
+                            : 'rgba(15,23,42,0.05)',
+                        },
+                      ]}
+                    >
+                      <Text style={{ fontSize: 11, fontWeight: '600', color: colors.textMuted }}>
+                        {examDraft.session.mode === 'exam' ? 'Thi thử' : 'Luyện tập'}
+                      </Text>
+                    </View>
+                  </View>
+
+                  <Text
+                    style={[styles.resumeHeroTitle, { color: colors.text }]}
+                    numberOfLines={1}
+                  >
+                    {examDraft.session.quiz.title}
+                  </Text>
+
+                  <View style={styles.resumeProgressRow}>
+                    <View style={{ flex: 1, maxWidth: 230 }}>
+                      <AnimatedProgressBar
+                        percent={Math.max(draftProgressPct, 4)}
+                        height={6}
+                        fillColor={draftAccent}
+                        trackColor={
+                          colors.isDark ? 'rgba(255,255,255,0.10)' : 'rgba(15,23,42,0.08)'
+                        }
+                      />
+                    </View>
+                    <Text
+                      style={{
+                        fontSize: 12.5,
+                        fontWeight: '600',
+                        color: colors.textSecondary,
+                        fontVariant: ['tabular-nums'],
+                      }}
+                      numberOfLines={1}
+                    >
+                      Câu {examDraft.currentIndex + 1}/{draftTotalCount}
+                      <Text style={{ color: colors.textMuted, fontWeight: '500' }}>
+                        {' · '}
+                        {draftAnsweredCount} đã chọn ({draftProgressPct}%)
+                      </Text>
+                    </Text>
+                  </View>
+                </View>
+
+                <View style={styles.resumeActionGroup}>
+                  <Pressable
+                    onPress={e => {
+                      e?.stopPropagation?.();
+                      haptics.playSelect();
+                      onResumeDraft();
+                    }}
+                    style={({ pressed }) => [
+                      styles.resumeCtaBtn,
+                      {
+                        backgroundColor: draftAccent,
+                        transform: [{ scale: pressed ? 0.96 : 1 }],
+                        ...softShadow(colors.isDark, 'sm'),
+                      },
+                      Platform.OS === 'web'
+                        ? ({
+                            cursor: 'pointer',
+                            boxShadow: `0 8px 18px -4px ${hexToRgba(draftAccent, 0.45)}`,
+                          } as unknown as ViewStyle)
+                        : undefined,
+                    ]}
+                  >
+                    <LinearGradient
+                      pointerEvents="none"
+                      colors={['rgba(255,255,255,0.14)', 'rgba(0,0,0,0.16)']}
+                      start={{ x: 0, y: 0 }}
+                      end={{ x: 1, y: 1 }}
+                      style={StyleSheet.absoluteFill}
+                    />
+                    <Ionicons name="play" size={13} color="#FFFFFF" />
+                    <Text style={styles.resumeCtaText}>Tiếp tục</Text>
+                  </Pressable>
+
+                  {onDiscardDraft && (
+                    <Pressable
+                      hitSlop={8}
+                      onPress={e => {
+                        e?.stopPropagation?.();
+                        haptics.playSelect();
+                        onDiscardDraft();
+                      }}
+                      style={({ pressed }) => [
+                        styles.resumeDismissBtn,
+                        {
+                          backgroundColor: colors.isDark
+                            ? 'rgba(255,255,255,0.08)'
+                            : 'rgba(15,23,42,0.05)',
+                          opacity: pressed ? 0.7 : 1,
+                        },
+                        Platform.OS === 'web'
+                          ? ({ cursor: 'pointer' } as unknown as ViewStyle)
+                          : undefined,
+                      ]}
+                    >
+                      <Ionicons name="close" size={16} color={colors.textMuted} />
+                    </Pressable>
+                  )}
+                </View>
+              </>
+            ) : (
+              <>
+                {/* iPhone / Mobile: Clean 2-Tier Full-Width Card (Zero Truncation!) */}
+                <View style={styles.resumeMobileTopRow}>
+                  <View
+                    style={[
+                      styles.resumeHeroSquircle,
+                      {
+                        width: 44,
+                        height: 44,
+                        borderRadius: 14,
+                        backgroundColor: draftAccent,
+                        ...softShadow(colors.isDark, 'sm'),
+                      },
+                    ]}
+                  >
+                    <LinearGradient
+                      pointerEvents="none"
+                      colors={['rgba(255,255,255,0.28)', 'rgba(255,255,255,0)', 'rgba(0,0,0,0.14)']}
+                      start={{ x: 0, y: 0 }}
+                      end={{ x: 1, y: 1 }}
+                      style={StyleSheet.absoluteFill}
+                    />
+                    <Ionicons name={draftIcon} size={20} color="#FFFFFF" />
+                  </View>
+
+                  <View style={{ flex: 1, minWidth: 0, gap: 3 }}>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                      <View
+                        style={[
+                          styles.resumeStatusPill,
+                          {
+                            backgroundColor: hexToRgba(
+                              draftAccent,
+                              colors.isDark ? 0.24 : 0.14
+                            ),
+                          },
+                        ]}
+                      >
+                        <LivePulseDot color={draftAccent} size={5.5} active />
+                        <Text
+                          style={{
+                            fontSize: 10,
+                            fontWeight: '800',
+                            color: draftAccent,
+                            letterSpacing: 0.55,
+                          }}
+                        >
+                          ĐANG LÀM DỞ
+                        </Text>
+                      </View>
+                      <View
+                        style={[
+                          styles.resumeModeTag,
+                          {
+                            backgroundColor: colors.isDark
+                              ? 'rgba(255,255,255,0.08)'
+                              : 'rgba(15,23,42,0.06)',
+                          },
+                        ]}
+                      >
+                        <Text style={{ fontSize: 10.5, fontWeight: '600', color: colors.textMuted }}>
+                          {examDraft.session.mode === 'exam' ? 'Thi thử' : 'Luyện tập'}
+                        </Text>
+                      </View>
+                    </View>
+                    {draftSubject && (
+                      <Text
+                        style={{
+                          fontSize: 12.5,
+                          fontWeight: '600',
+                          color: colors.textSecondary,
+                        }}
+                        numberOfLines={1}
+                      >
+                        {draftSubject.name}
+                      </Text>
+                    )}
+                  </View>
+
+                  {onDiscardDraft && (
+                    <Pressable
+                      hitSlop={10}
+                      onPress={e => {
+                        e?.stopPropagation?.();
+                        haptics.playSelect();
+                        onDiscardDraft();
+                      }}
+                      style={({ pressed }) => [
+                        styles.resumeDismissBtn,
+                        {
+                          width: 32,
+                          height: 32,
+                          borderRadius: 10,
+                          backgroundColor: colors.isDark
+                            ? 'rgba(255,255,255,0.09)'
+                            : 'rgba(15,23,42,0.06)',
+                          opacity: pressed ? 0.7 : 1,
+                        },
+                      ]}
+                    >
+                      <Ionicons name="close" size={15} color={colors.textMuted} />
+                    </Pressable>
+                  )}
+                </View>
+
+                <View style={{ gap: 8 }}>
+                  <Text
+                    style={{
+                      fontSize: 16.5,
+                      fontWeight: '700',
+                      color: colors.text,
+                      letterSpacing: -0.3,
+                      lineHeight: 22,
+                    }}
+                    numberOfLines={2}
+                  >
+                    {examDraft.session.quiz.title}
+                  </Text>
+
+                  <View style={{ gap: 6 }}>
+                    <AnimatedProgressBar
+                      percent={Math.max(draftProgressPct, 4)}
+                      height={6}
+                      fillColor={draftAccent}
+                      trackColor={
+                        colors.isDark ? 'rgba(255,255,255,0.10)' : 'rgba(15,23,42,0.08)'
+                      }
+                    />
+                    <View style={styles.spaceBetween}>
+                      <Text
+                        style={{
+                          fontSize: 12,
+                          fontWeight: '600',
+                          color: colors.textSecondary,
+                          fontVariant: ['tabular-nums'],
+                        }}
+                      >
+                        Câu {examDraft.currentIndex + 1} / {draftTotalCount}
+                      </Text>
+                      <Text
+                        style={{
+                          fontSize: 12,
+                          fontWeight: '600',
+                          color: colors.textMuted,
+                          fontVariant: ['tabular-nums'],
+                        }}
+                      >
+                        Đã chọn {draftAnsweredCount} câu ({draftProgressPct}%)
+                      </Text>
+                    </View>
+                  </View>
+                </View>
+
+                <Pressable
+                  onPress={e => {
+                    e?.stopPropagation?.();
+                    haptics.playSelect();
+                    onResumeDraft();
+                  }}
+                  style={({ pressed }) => [
+                    styles.resumeCtaBtn,
+                    {
+                      width: '100%',
+                      height: 42,
+                      borderRadius: 13,
+                      backgroundColor: draftAccent,
+                      transform: [{ scale: pressed ? 0.98 : 1 }],
+                      ...softShadow(colors.isDark, 'sm'),
+                    },
+                  ]}
+                >
+                  <LinearGradient
+                    pointerEvents="none"
+                    colors={['rgba(255,255,255,0.14)', 'rgba(0,0,0,0.16)']}
+                    start={{ x: 0, y: 0 }}
+                    end={{ x: 1, y: 1 }}
+                    style={StyleSheet.absoluteFill}
+                  />
+                  <Ionicons name="play" size={14} color="#FFFFFF" />
+                  <Text style={[styles.resumeCtaText, { fontSize: 14 }]}>Tiếp tục làm bài</Text>
                 </Pressable>
-              )}
-            </View>
+              </>
+            )}
           </Pressable>
         </PopUpCardReveal>
       )}
@@ -1480,6 +1672,20 @@ const styles = StyleSheet.create({
     borderRadius: 24,
     overflow: 'hidden',
     flexWrap: 'wrap',
+  },
+  resumeHeroCardMobile: {
+    flexDirection: 'column',
+    alignItems: 'stretch',
+    flexWrap: 'nowrap',
+    paddingHorizontal: 16,
+    paddingVertical: 16,
+    gap: 13,
+    borderRadius: 22,
+  },
+  resumeMobileTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 11,
   },
   resumeAmbientOrb: {
     position: 'absolute',
